@@ -1,0 +1,50 @@
+plugins { id 'com.android.application' }
+
+def version = new Properties()
+rootProject.file('version.properties').withInputStream { version.load(it) }
+def signingVars = ['JACKBOX_KEYSTORE', 'JACKBOX_STORE_PASSWORD', 'JACKBOX_KEY_ALIAS', 'JACKBOX_KEY_PASSWORD']
+def signingReady = signingVars.every { System.getenv(it) }
+android {
+    namespace 'org.jackboxcheck.availability'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'org.jackboxcheck.availability'
+        minSdk 26
+        targetSdk 36
+        versionCode version.getProperty('versionCode').toInteger()
+        versionName version.getProperty('versionName')
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    signingConfigs {
+        if (signingReady) {
+            release {
+                storeFile file(System.getenv('JACKBOX_KEYSTORE'))
+                storePassword System.getenv('JACKBOX_STORE_PASSWORD')
+                keyAlias System.getenv('JACKBOX_KEY_ALIAS')
+                keyPassword System.getenv('JACKBOX_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+            versionNameSuffix '-preview'
+        }
+        release {
+            minifyEnabled false
+            if (signingReady) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+    }
+}
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
