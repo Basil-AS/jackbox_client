@@ -250,7 +250,7 @@ def show(rows):
               f"{fmt(s['median']):>5} {fmt(s['p95']):>5}  {s['ip']}")
     name, confidence = select_backend(rows)
     confirmed = []
-    for controller in (("WI", "RU") if name == "rujackbox" else ("WI", "RU", "The Box", "TrGu")):
+    for controller in (() if name == "klucva-port" else ("WI", "RU") if name == "rujackbox" else ("WI", "RU", "The Box", "TrGu")):
         name2 = controller
         s = row_data(rows, "controller", name2, "/")
         if s and s["good"] == s["n"]:
@@ -261,7 +261,8 @@ def show(rows):
         wi = next((c for c in confirmed if c[1] == "WI"), None)
         chosen = "WI" if wi and wi[0] <= confirmed[0][0]+150 else confirmed[0][1]
         print(f"Рекомендованный контроллер: {CONTROLLERS[chosen]} (совместимость комнаты надо подтвердить)")
-    name, confidence = select_backend(rows)
+    if name == "klucva-port":
+        print("Контроллер для альтернативного порта не подтверждён: выберите вручную.")
     print("Рекомендованный backend:", name or "нет", "—", confidence)
     if name:
         print("Параметр Steam: -jbg.config serverUrl=" + BACKENDS[name])

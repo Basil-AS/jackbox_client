@@ -1,6 +1,11 @@
 package org.jackboxcheck.availability;
 
 import android.app.Application;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.content.Context;
+import android.os.SystemClock;
+import java.util.Objects;
 import android.os.Handler;
 import android.os.Looper;
 import org.jackboxcheck.availability.core.Endpoint;
@@ -20,6 +25,18 @@ public final class CheckerApplication extends Application {
     int done, total, samples;
     List<Result> results = Collections.emptyList();
     Runnable observer;
+    private Network testNetwork;
+    private boolean networkChanged;
+    long testedAt;
+
+    private Network activeNetwork(){
+        ConnectivityManager manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+        return manager==null?null:manager.getActiveNetwork();
+    }
+    void networkObserved(){
+        if((running || completed || cancelled) && !Objects.equals(testNetwork,activeNetwork()))networkChanged=true;
+    }
+    boolean fresh(){networkObserved();return completed && !networkChanged;}
 
     void attach(Runnable callback) { observer=callback; callback.run(); }
     void detach(Runnable callback) { if (observer==callback) observer=null; }
@@ -27,6 +44,7 @@ public final class CheckerApplication extends Application {
     void start(boolean thorough) {
         if (running) return;
         final long id=++generation;
+        testNetwork=activeNetwork();networkChanged=false;testedAt=0;
         samples=thorough?5:3;
         final int count=samples;
         done=0; total=0; results=Collections.emptyList();
@@ -45,7 +63,7 @@ public final class CheckerApplication extends Application {
             main.post(()-> {
                 if (id!=generation) return;
                 results=finalResults; running=false; completed=true; cancelled=local.isCancelled();
-                scanner=null; changed();
+                testedAt=SystemClock.elapsedRealtime();networkObserved();scanner=null; changed();
             });
         });
     }

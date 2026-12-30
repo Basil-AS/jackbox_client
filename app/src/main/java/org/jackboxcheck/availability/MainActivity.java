@@ -1,6 +1,15 @@
 package org.jackboxcheck.availability;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.webkit.CookieManager;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import org.jackboxcheck.availability.play.PlayActivity;
+import java.util.ArrayList;
+import java.util.List;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -25,7 +34,15 @@ import java.util.Set;
 
 public final class MainActivity extends Activity {
     private CheckerApplication app;
-    private LinearLayout root, content, summary, groups;
+    private LinearLayout root, content, summary, groups, diagnostics;
+    private ScrollView playPanel,settingsPanel;
+    private Button playTab,diagnosticTab,settingsTab;
+    private int page;
+    private Endpoint chosen;
+    private Endpoint roomBackend;
+    private SharedPreferences preferences;
+    private ConnectivityManager manager;
+    private ConnectivityManager.NetworkCallback monitor;
     private ScrollView scroll;
     private Button start, share;
     private CheckBox deep;
@@ -38,6 +55,9 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         app=(CheckerApplication)getApplication();
+        preferences=getSharedPreferences("play_settings",MODE_PRIVATE);
+        chosen=ControllerPolicy.byId(preferences.getString("controller","wi"));
+        if(chosen==null)chosen=ControllerPolicy.byId("wi");
         bg=color(R.color.background); surface=color(R.color.surface); text=color(R.color.text);
         muted=color(R.color.muted); primary=color(R.color.primary); onPrimary=color(R.color.on_primary);
         good=color(R.color.good); warn=color(R.color.warn); bad=color(R.color.bad); line=color(R.color.line);
@@ -57,33 +77,46 @@ public final class MainActivity extends Activity {
             return insets;
         });
         root.requestApplyInsets();
-        TextView heading=label("Jackbox Check",29,text,true);
+        TextView heading=label("Jackbox Client",29,text,true);
         root.addView(heading);
         network=label("",13,muted,false);
         root.addView(network);
-        gap(root,14);
+        gap(root,10);
+        LinearLayout nav=new LinearLayout(this);
+        playTab=button("Играть",true);diagnosticTab=button("Диагностика",false);settingsTab=button("Настройки",false);
+        for(Button tab:new Button[]{playTab,diagnosticTab,settingsTab}) {
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);lp.setMargins(dp(2),0,dp(2),0);nav.addView(tab,lp);
+        }
+        playTab.setOnClickListener(v->showPage(0));diagnosticTab.setOnClickListener(v->showPage(1));settingsTab.setOnClickListener(v->showPage(2));
+        root.addView(nav);gap(root,10);
+        playPanel=makePlayPanel();
+        root.addView(playPanel,new LinearLayout.LayoutParams(-1,0,1));
+        settingsPanel=makeSettingsPanel();
+        root.addView(settingsPanel,new LinearLayout.LayoutParams(-1,0,1));
+        diagnostics=column();
+        root.addView(diagnostics,new LinearLayout.LayoutParams(-1,0,1));
         start=button("Проверить всё",true);
         start.setId(View.generateViewId());
         start.setContentDescription("Проверить все контроллеры и серверы");
         start.setOnClickListener(v->{ if(app.running) app.stop(); else { expanded.clear(); app.start(deep.isChecked()); }});
-        root.addView(start,new LinearLayout.LayoutParams(-1,dp(54)));
+        diagnostics.addView(start,new LinearLayout.LayoutParams(-1,dp(54)));
         deep=new CheckBox(this);
         deep.setText("Расширенный тест · 5 замеров");
         deep.setTextColor(muted); deep.setTextSize(14);
         deep.setButtonTintList(ColorStateList.valueOf(primary));
-        root.addView(deep);
+        diagnostics.addView(deep);
         bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         bar.setProgressTintList(ColorStateList.valueOf(primary)); bar.setProgressBackgroundTintList(ColorStateList.valueOf(line));
-        root.addView(bar,new LinearLayout.LayoutParams(-1,dp(5)));
+        diagnostics.addView(bar,new LinearLayout.LayoutParams(-1,dp(5)));
         progress=label("",13,muted,false);
-        root.addView(progress);
-        gap(root,10);
+        diagnostics.addView(progress);
+        gap(diagnostics,10);
         scroll=new ScrollView(this);
         scroll.setFillViewport(false);
         scroll.setClipToPadding(false);
         content=column(); content.setPadding(0,0,0,dp(20));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        diagnostics.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         summary=column(); content.addView(summary);
         groups=column(); content.addView(groups);
         share=button("Поделиться результатом",false);
@@ -91,11 +124,148 @@ public final class MainActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report());
             startActivity(Intent.createChooser(i,"Результаты проверки"));
         });
-        root.addView(share,new LinearLayout.LayoutParams(-1,dp(46)));
+        diagnostics.addView(share,new LinearLayout.LayoutParams(-1,dp(46)));
         gap(root,5);
+        showPage(state==null?0:state.getInt("page",0));
     }
-    @Override protected void onStart() { super.onStart(); app.attach(observer); }
-    @Override protected void onStop() { app.detach(observer); super.onStop(); }
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("page",page);}
+    @Override protected void onStart() {
+        super.onStart();
+        Endpoint latest=ControllerPolicy.byId(preferences.getString("controller","wi"));
+        if(latest!=null && !latest.id.equals(chosen.id)){
+            chosen=latest;
+            int index=root.indexOfChild(playPanel);root.removeView(playPanel);
+            playPanel=makePlayPanel();root.addView(playPanel,index,new LinearLayout.LayoutParams(-1,0,1));showPage(page);
+        }
+        app.attach(observer);
+        manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+        if(manager!=null){
+            monitor=new ConnectivityManager.NetworkCallback(){
+                @Override public void onAvailable(Network n){runOnUiThread(()->{if(monitor==this){app.networkObserved();render();}});}
+                @Override public void onLost(Network n){runOnUiThread(()->{if(monitor==this){app.networkObserved();render();}});}
+                @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities cap){runOnUiThread(()->{if(monitor==this){app.networkObserved();render();}});}
+            };
+            try{manager.registerDefaultNetworkCallback(monitor);}catch(RuntimeException ignored){monitor=null;}
+        }
+    }
+    @Override protected void onStop() {
+        if(manager!=null && monitor!=null)try{manager.unregisterNetworkCallback(monitor);}catch(RuntimeException ignored){}
+        monitor=null;app.detach(observer);super.onStop();
+    }
+    private void showPage(int value){
+        page=value>=0 && value<=2?value:0;
+        playPanel.setVisibility(page==0?View.VISIBLE:View.GONE);
+        diagnostics.setVisibility(page==1?View.VISIBLE:View.GONE);
+        settingsPanel.setVisibility(page==2?View.VISIBLE:View.GONE);
+        styleTab(playTab,page==0);styleTab(diagnosticTab,page==1);styleTab(settingsTab,page==2);
+        if(page==1)render();
+    }
+    private void styleTab(Button tab,boolean selected){
+        tab.setTextColor(selected?onPrimary:primary);
+        tab.setBackground(shape(selected?primary:surface,12,!selected));
+        tab.setSelected(selected);
+    }
+    private ScrollView makePlayPanel(){
+        ScrollView panel=new ScrollView(this);LinkedPanel body=new LinkedPanel(this);panel.addView(body);
+        LinearLayout card=card(body);
+        card.addView(label("Подключиться к игре",22,text,true));gap(card,6);
+        card.addView(label("Выберите контроллер. Код комнаты и ник вводятся на его странице.",14,muted,false));gap(card,12);
+        RadioGroup language=new RadioGroup(this);language.setOrientation(RadioGroup.HORIZONTAL);
+        RadioButton ru=new RadioButton(this);ru.setText("На русском");ru.setId(View.generateViewId());ru.setTextColor(text);
+        RadioButton official=new RadioButton(this);official.setText("Официальный");official.setId(View.generateViewId());official.setTextColor(text);
+        language.addView(ru,new RadioGroup.LayoutParams(0,-2,1));language.addView(official,new RadioGroup.LayoutParams(0,-2,1));card.addView(language);
+        Spinner selector=new Spinner(this);card.addView(selector,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView domain=label(chosen.host,14,muted,false);card.addView(domain);gap(card,10);
+        final List<Endpoint> options=new ArrayList<>();
+        Runnable populate=()->{
+            boolean en=language.getCheckedRadioButtonId()==official.getId();
+            options.clear();options.addAll(ControllerPolicy.controllers(en));
+            List<String> names=new ArrayList<>();int index=0;
+            for(int i=0;i<options.size();i++){Endpoint e=options.get(i);names.add(e.name+" · "+e.host);if(e.id.equals(chosen.id))index=i;}
+            selector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
+            selector.setSelection(index);
+            chosen=options.get(index);domain.setText(chosen.host);
+            preferences.edit().putString("controller",chosen.id).apply();
+        };
+        language.check(ControllerPolicy.official(chosen)?official.getId():ru.getId());
+        populate.run();
+        language.setOnCheckedChangeListener((g,id)->populate.run());
+        selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View v,int position,long id){
+                if(position>=0 && position<options.size()){
+                    chosen=options.get(position);domain.setText(chosen.host);preferences.edit().putString("controller",chosen.id).apply();
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
+        card.addView(label("Сервер комнаты (если известен)",13,muted,true));
+        List<Endpoint> backends=new ArrayList<>();backends.add(null);
+        List<String> backendLabels=new ArrayList<>();backendLabels.add("Не знаю / обычный поиск");
+        for(Endpoint e:Endpoint.catalog())if(e.kind==Endpoint.Kind.BACKEND){
+            backends.add(e);backendLabels.add(e.name+" · "+e.host);
+        }
+        Spinner backendSelector=new Spinner(this);backendSelector.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,backendLabels));
+        card.addView(backendSelector,new LinearLayout.LayoutParams(-1,dp(48)));
+        for(int i=1;i<backends.size();i++)if(roomBackend!=null && roomBackend.id.equals(backends.get(i).id))backendSelector.setSelection(i);
+        backendSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){roomBackend=backends.get(position);}
+            @Override public void onNothingSelected(AdapterView<?> parent){roomBackend=null;}
+        });
+        card.addView(label("Это выбор для рекомендаций, а не изменение настройки сайта. При необходимости задайте сервер на самом контроллере.",12,muted,false));gap(card,8);
+        Button play=button("Играть",true);play.setOnClickListener(v->launch(chosen,roomBackend));card.addView(play,new LinearLayout.LayoutParams(-1,dp(56)));gap(card,8);
+        Button browser=button("Открыть в браузере",false);browser.setOnClickListener(v->open(chosen.host));card.addView(browser,new LinearLayout.LayoutParams(-1,dp(46)));
+        LinearLayout info=card(body);
+        info.addView(label("Уже есть код?",18,text,true));gap(info,5);
+        info.addView(label("Используйте контроллер, который назвал организатор. Доступный сервер другого оператора не переносит существующую комнату.",14,muted,false));
+        Button check=button("Проверить серверы перед игрой",false);check.setOnClickListener(v->showPage(1));info.addView(check,new LinearLayout.LayoutParams(-1,dp(48)));
+        return panel;
+    }
+    private ScrollView makeSettingsPanel(){
+        ScrollView panel=new ScrollView(this);LinkedPanel body=new LinkedPanel(this);panel.addView(body);
+        LinearLayout c=card(body);c.addView(label("Игровой экран",21,text,true));
+        Switch keep=new Switch(this);keep.setText("Не выключать экран во время игры");keep.setTextColor(text);
+        keep.setChecked(preferences.getBoolean("keep_screen",true));keep.setOnCheckedChangeListener((v,on)->preferences.edit().putBoolean("keep_screen",on).apply());c.addView(keep);
+        gap(c,8);c.addView(label("Камера и микрофон запрашиваются только когда их требует выбранный сайт.",14,muted,false));
+        Button permissions=button("Разрешения Android",false);
+        permissions.setOnClickListener(v->{
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+            catch(android.content.ActivityNotFoundException ex){Toast.makeText(this,"Настройки недоступны",Toast.LENGTH_SHORT).show();}
+        });c.addView(permissions);
+        LinearLayout privacy=card(body);privacy.addView(label("Игровые данные",21,text,true));gap(privacy,6);
+        privacy.addView(label("Приложение не хранит коды и ответы в журналах. Сайты контроллеров могут хранить cookies и локальные данные. Очистка выйдет из игровых сессий всех встроенных контроллеров, но не удалит данные внешнего браузера.",14,muted,false));
+        Button clear=button("Очистить игровые данные",false);clear.setOnClickListener(v->{
+            new AlertDialog.Builder(this).setTitle("Очистить данные всех контроллеров?")
+                .setMessage("Cookies, локальное хранилище и кеш встроенного WebView будут удалены.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->clearGameData()).show();
+        });privacy.addView(clear);
+        return panel;
+    }
+    private void clearGameData(){
+        try{
+            WebStorage.getInstance().deleteAllData();
+            WebView cache=new WebView(this);cache.clearCache(true);cache.destroy();
+            CookieManager cookies=CookieManager.getInstance();cookies.removeAllCookies(removed->{
+                cookies.flush();Toast.makeText(this,"Данные встроенных контроллеров очищены",Toast.LENGTH_SHORT).show();
+            });
+        }catch(RuntimeException ex){Toast.makeText(this,"WebView недоступен. Полная очистка не подтверждена.",Toast.LENGTH_LONG).show();}
+    }
+    private void launch(Endpoint controller,Endpoint backend){
+        if(!ControllerPolicy.playable(controller))return;
+        if(backend!=null && Compatibility.status(backend.id,controller)==Compatibility.Status.UNKNOWN){
+            new AlertDialog.Builder(this).setTitle("Совместимость не подтверждена")
+                .setMessage(controller.host+" / "+backend.host+". Проверьте, где организатор создал комнату.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Открыть вручную",(d,w)->launchUnchecked(controller,backend)).show();return;
+        }
+        launchUnchecked(controller,backend);
+    }
+    private void launchUnchecked(Endpoint controller,Endpoint backend){
+        Intent intent=new Intent(this,PlayActivity.class).putExtra(PlayActivity.CONTROLLER,controller.id);
+        if(backend!=null)intent.putExtra(PlayActivity.BACKEND,backend.id);
+        startActivity(intent);
+    }
+    private final class LinkedPanel extends LinearLayout {
+        LinkedPanel(Context context){super(context);setOrientation(VERTICAL);setPadding(0,0,0,dp(20));}
+    }
 
     private void render() {
         network.setText(networkName()+" · без отправки отчётов");
@@ -106,7 +276,7 @@ public final class MainActivity extends Activity {
         bar.setMax(Math.max(1,app.total)); bar.setProgress(app.done);
         if(app.running) progress.setText("Проверка "+app.done+" / "+app.total+" маршрутов");
         else if(app.cancelled) progress.setText("Проверка остановлена · частичные результаты");
-        else if(app.completed) progress.setText("Готово · "+app.samples+" замера на маршрут");
+        else if(app.completed) progress.setText("Готово · "+app.samples+" замера · "+Math.max(0,(SystemClock.elapsedRealtime()-app.testedAt)/60000)+" мин назад");
         else progress.setText("3 замера: доступность, задержка и стабильность");
         share.setVisibility(!app.results.isEmpty()?View.VISIBLE:View.GONE);
         final int scrollY=scroll.getScrollY();
@@ -122,7 +292,10 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        if (app.completed) renderSummary();
+        if(app.completed && !app.fresh()){
+            LinearLayout c=card(summary);c.addView(label("Сеть изменилась · результаты устарели",18,warn,true));
+            c.addView(label("Повторите тест перед выбором сервера.",14,muted,false));
+        }else if (app.completed) renderSummary();
         for (Endpoint.Kind kind : Endpoint.Kind.values()) renderGroup(kind);
         scroll.post(()->scroll.scrollTo(0,scrollY));
     }
@@ -136,26 +309,35 @@ public final class MainActivity extends Activity {
             gap(c,6);
             c.addView(label("Проверьте сеть или повторите расширенный тест. Официальные адреса показаны отдельно.",14,muted,false));
         } else {
+            c.addView(label("Сервер для запуска на компьютере",13,muted,true));
             c.addView(label(choice.backend.endpoint.name,24,text,true));
             c.addView(label(choice.backend.endpoint.host,14,muted,false));
             if(choice.controller!=null) {
                 gap(c,5);
-                c.addView(label("Контроллер · "+choice.controller.endpoint.host,15,text,true));
+                c.addView(label("Контроллер для телефона · "+choice.controller.endpoint.host,15,text,true));
+                c.addView(label(Compatibility.evidence(choice.backend.endpoint.id,choice.controller.endpoint),13,muted,false));
             }
             gap(c,8);
             c.addView(label(choice.apiVerified?"API ответил стабильно · комната не проверена":"Только HTTPS · игровая работоспособность не подтверждена",
                     14,choice.apiVerified?good:warn,true));
             if(choice.portWarning) c.addView(label("Проверьте, поддерживает ли контроллер порт 38203.",13,warn,false));
             LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); gap(c,12);
-            Button copy=button("Копировать сервер",false);
+            Button copy=button("Скопировать Steam",false);
             copy.setOnClickListener(v->copy("-jbg.config serverUrl="+choice.backend.endpoint.host));
             row.addView(copy,new LinearLayout.LayoutParams(0,dp(46),1));
             if(choice.controller!=null) {
-                Button open=button("Контроллер",false);
-                open.setOnClickListener(v->open(choice.controller.endpoint.host));
+                Button open=button("Играть здесь",true);
+                open.setOnClickListener(v->launch(choice.controller.endpoint,choice.backend.endpoint));
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1); lp.leftMargin=dp(8); row.addView(open,lp);
             }
             c.addView(row);
+            if(choice.controller!=null){
+                Button browser=button("Открыть в браузере",false);browser.setOnClickListener(v->open(choice.controller.endpoint.host));c.addView(browser);
+                if(choice.controller.endpoint.id.equals("wi")){
+                    c.addView(label("What If? → Пользовательский сервер: при необходимости укажите адрес сервера вручную. Мы не меняем настройку сайта автоматически.",13,muted,false));
+                    Button host=button("Скопировать адрес сервера",false);host.setOnClickListener(v->copy(choice.backend.endpoint.host));c.addView(host);
+                }
+            }
         }
         gap(c,7);
         c.addView(label("Рейтинг учитывает успешные запросы и задержку. Это не измерение игровых лагов, загрузки сервера или совместимости комнаты.",12,muted,false));
@@ -213,9 +395,9 @@ public final class MainActivity extends Activity {
         return p==Endpoint.Probe.ROOT?"HTTPS":p==Endpoint.Probe.ECAST?"API Ecast":"API Blobcast";
     }
     private String report() {
-        StringBuilder b=new StringBuilder("Jackbox Check — результаты\n");
+        StringBuilder b=new StringBuilder("Jackbox Client — результаты\n");
         Ranker.Choice choice=Ranker.choose(app.results);
-        if (app.completed && choice.backend!=null) b.append("Рекомендация: ").append(choice.backend.endpoint.host)
+        if (app.fresh() && choice.backend!=null) b.append("Рекомендация: ").append(choice.backend.endpoint.host)
                 .append(choice.controller==null?"":" + "+choice.controller.endpoint.host)
                 .append(choice.apiVerified?" (API отвечает)":" (только HTTPS)").append("\n");
         for(Result r:app.results) {

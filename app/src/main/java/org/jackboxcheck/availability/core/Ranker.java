@@ -13,7 +13,7 @@ public final class Ranker {
         }
     }
     public static Choice choose(List<Result> results) {
-        Result backend = null, wi = null, controller = null;
+        Result backend = null, controller;
         for (Result r : results) {
             if (r.endpoint.kind != Endpoint.Kind.BACKEND || !r.endpoint.recommended || !eligible(r)) continue;
             if (backend == null || compareBackend(r, backend) < 0) backend = r;
@@ -24,17 +24,22 @@ public final class Ranker {
                 if (r.apiStable() == backend.apiStable() && score(r) <= score(backend)*1.25 + 40) backend = r;
             }
         }
-        for (Result r : results) {
-            if (r.endpoint.kind != Endpoint.Kind.CONTROLLER || !r.endpoint.recommended ||
-                r.root() == null || !r.root().stable()) continue;
-            // WI and RU are documented with RuJackbox. Keep other pairings unclaimed.
-            if (backend != null && backend.endpoint.id.equals("rujackbox") &&
-                !r.endpoint.id.equals("wi") && !r.endpoint.id.equals("ru")) continue;
-            if (r.endpoint.id.equals("wi")) wi = r;
-            if (controller == null || r.root().score() < controller.root().score()) controller = r;
-        }
-        if (wi != null && controller != null && wi.root().score() <= controller.root().score()+150) controller = wi;
+        controller = controllerFor(results, backend==null?null:backend.endpoint.id, false, null, null);
         return new Choice(backend, controller);
+    }
+    /** Restrict to the room's chosen backend. Never change that backend here. */
+    public static Result controllerFor(List<Result> results, String backendId, boolean official,
+                                       String preferredId, String excludedId) {
+        Result best=null, wi=null;
+        for (Result r:results) {
+            if (!Compatibility.recommended(backendId,r.endpoint,official) ||
+                    r.endpoint.id.equals(excludedId) || r.root()==null || !r.root().stable()) continue;
+            if (r.endpoint.id.equals(preferredId)) return r;
+            if (r.endpoint.id.equals("wi")) wi=r;
+            if (best==null || r.root().score()<best.root().score()) best=r;
+        }
+        if (wi!=null && best!=null && wi.root().score()<=best.root().score()+150) return wi;
+        return best;
     }
     private static boolean eligible(Result r) { return r.apiStable() || (r.root() != null && r.root().stable()); }
     private static double score(Result r) { return r.apiStable() ? r.bestApi().score() : r.root().score(); }

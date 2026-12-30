@@ -59,6 +59,46 @@ public final class CoreTest {
         check(choice.backend!=null&&!choice.apiVerified,"HTTP-only confidence");
         choice=Ranker.choose(Arrays.asList(wi,result("official-ecast",stats(Endpoint.Probe.ECAST,api(10),api(10)))));
         check(choice.backend==null,"official not silently chosen");
+        check(ControllerPolicy.controllers(false).size()==4,"four Russian controllers");
+        check(ControllerPolicy.controllers(true).size()==1,"official manual controller");
+        check(ControllerPolicy.byId("website")==null && ControllerPolicy.byId("klucva-controller")==null &&
+                ControllerPolicy.byId("whatif")==null && ControllerPolicy.byId("klucva")==null,"diagnostic only endpoints rejected");
+        Endpoint fun=endpoint("wi");
+        check(ControllerPolicy.trusted(fun,"https://jackbox.fun/room?code=ABCD"),"trusted same host");
+        check(ControllerPolicy.trusted(fun,"https://JACKBOX.FUN:443/"),"canonical HTTPS port");
+        for(String bad:new String[]{"http://jackbox.fun/","https://jackbox.fun.evil.test/","https://evil.test@jackbox.fun/",
+                "https://jackbox.fun@evil.test/","https://jackbox.fun:444/","file:///tmp/test","content://example/test",
+                "https://jackbox.fun./","javascript:alert(1)","https://jackbox.fun%2eevil.test/","https://jackbox.fun\\@evil.test/"}) {
+            check(!ControllerPolicy.trusted(fun,bad),"blocked untrusted URL");
+        }
+        check(ControllerPolicy.trustedOrigin(fun,"https://jackbox.fun/"),"trusted permission origin");
+        check(!ControllerPolicy.trustedOrigin(fun,"https://jackbox.fun/path") &&
+                !ControllerPolicy.trustedOrigin(fun,"https://jackbox.fun/?a=b"),"origin only");
+        check(!ControllerPolicy.safeExternal("intent://x")&&!ControllerPolicy.safeExternal("https://user@example.com"),"no external intent or credentials");
+        check(Compatibility.status("rujackbox",endpoint("thebox"))==Compatibility.Status.UNKNOWN,"RuJackbox restrict unsupported controller");
+        check(Compatibility.status("klucva-port",fun)==Compatibility.Status.UNKNOWN,"alternate port not assumed");
+        check(Ranker.controllerFor(Arrays.asList(wi,ru),"klucva-port",false,null,null)==null,"no automatic alternative-port controller");
+        check(Ranker.controllerFor(Arrays.asList(wi,ru),"rujackbox",false,"ru",null)==ru,"respect selected controller");
+        check(Ranker.controllerFor(Arrays.asList(wi,ru),"rujackbox",false,null,"wi")==ru,"reserve excludes current");
+        Result officialController=result("official-controller",stats(Endpoint.Probe.ROOT,success(50)));
+        check(Ranker.controllerFor(Arrays.asList(wi,officialController),"official-ecast",true,null,null)==officialController,"official room stays official");
+        check(Ranker.controllerFor(Arrays.asList(wi,officialController),"official-ecast",false,null,null)==null,"do not recommend incompatible language");
+        RecoveryPolicy recovery=new RecoveryPolicy();
+        check(recovery.temporaryInitialError(100)==1000,"first retry delay");
+        check(recovery.temporaryInitialError(101)==-1 && !recovery.takeRetry(1099) && recovery.takeRetry(1100),"retry coalesced and scheduled");
+        check(recovery.temporaryInitialError(2000)==3000 && recovery.takeRetry(5000),"second retry delay");
+        check(recovery.temporaryInitialError(6000)==-1,"bounded retries");
+        recovery=new RecoveryPolicy();
+        recovery.temporaryInitialError(0); recovery.documentVisible();
+        check(!recovery.takeRetry(2000) && recovery.temporaryInitialError(2000)==-1 && !recovery.mayOfferReserve(),"no reload/switch after visible document");
+        recovery=new RecoveryPolicy();recovery.interaction();
+        check(!recovery.canAutoRetry() && !recovery.mayOfferReserve(),"no retry after input");
+        recovery=new RecoveryPolicy();recovery.terminalError();
+        check(recovery.temporaryInitialError(0)==-1,"no retry on TLS/403/429");
+        recovery=new RecoveryPolicy();recovery.temporaryInitialError(0);recovery.network(false,100);
+        check(!recovery.takeRetry(2000) && !recovery.online(),"disconnect cancels scheduled retry");
+        check(recovery.network(true,3000) && !recovery.recoveryReminderDue(10999) && recovery.recoveryReminderDue(11000),"network restoration reminder only");
+        check(!recovery.takeRetry(11000),"network return never reloads automatically");
         AtomicInteger calls=new AtomicInteger();
         Scanner scanner=new Scanner((e,p,t)->{calls.incrementAndGet();return p==Endpoint.Probe.ROOT?success(10):api(20);});
         List<Result> all=scanner.scan(Arrays.asList(endpoint("wi"),endpoint("klucva")),3,100,1000,(r,d,n)->{});
