@@ -231,6 +231,8 @@ public final class PlayActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Выйти из игры?").setMessage("Текущая страница и незавершённый ход будут закрыты.")
             .setNegativeButton("Продолжить игру",null).setPositiveButton("Выйти",(d,w)->finish()).show();
     }
+    // API 33+ uses the platform dispatcher registered in onCreate; this override is for API 26–32.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){confirmExit();}
     private void cancelInitialRetry(){recovery.cancelRetry();if(retryTask!=null)handler.removeCallbacks(retryTask);retryTask=null;}
     private void cancelTimers(){cancelInitialRetry();if(reminderTask!=null)handler.removeCallbacks(reminderTask);reminderTask=null;}
