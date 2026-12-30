@@ -1,21 +1,45 @@
-# Jackbox Availability Checker
+<div align="center">
 
-[![CI](https://github.com/Basil-AS/jackbox_availability_checker/actions/workflows/ci.yml/badge.svg)](https://github.com/Basil-AS/jackbox_availability_checker/actions)
-[![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_availability_checker?include_prereleases)](https://github.com/Basil-AS/jackbox_availability_checker/releases)
+# Jackbox Client
+
+**Независимый тестер доступности Jackbox для Android, Windows и macOS**
+
+<a href="https://github.com/Basil-AS/jackbox_client/releases"><img alt="Get it on GitHub" src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&amp;logo=github&amp;logoColor=white" height="48"></a>
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBasil-AS%2Fjackbox_client"><img alt="Get it on Obtainium" src="assets/badge_obtainium.png" height="48"></a>
+
+[![CI](https://github.com/Basil-AS/jackbox_client/actions/workflows/ci.yml/badge.svg)](https://github.com/Basil-AS/jackbox_client/actions)
+[![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_client?include_prereleases)](https://github.com/Basil-AS/jackbox_client/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)](#android)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-и-macos-команды)
+[![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-и-macos-команды)
+
+</div>
 
 Независимый инструмент для поиска доступной связки игрового сервера Jackbox и браузерного контроллера. Проверяет сеть **с вашего устройства**, а не с удалённого мониторинга. Поддерживает Android, Windows и macOS.
 
 ## Скачать
 
-[**Релизы — APK и скрипты**](https://github.com/Basil-AS/jackbox_availability_checker/releases)
+[**Релизы — APK и скрипты**](https://github.com/Basil-AS/jackbox_client/releases)
 
 - **Android 8+**: скачайте APK, установите, нажмите «Проверить всё». Не требуется аккаунт.
 - **Windows 10/11**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-windows.cmd`.
 - **macOS**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-macos.command` через Terminal. При необходимости выдайте право запуска: `chmod +x check-macos.command`.
+- **Obtainium**: добавьте репозиторий кнопкой выше или вставьте `https://github.com/Basil-AS/jackbox_client` вручную в приложение. Стабильные APK с постоянной подписью предназначены для автоматических обновлений. Для preview при необходимости включите предварительные релизы; обновление поверх старого preview не гарантируется.
 - Для настольной версии нужен системный curl 7.70+ (`curl --version`; в PowerShell — `curl.exe --version`).
 
 APK с суффиксом `preview` — тестовая сборка, не предназначенная для надёжных обновлений поверх предыдущей установки. Стабильный APK требует настроенного ключа подписи релизов. При необходимости удалите старую preview-сборку перед установкой новой, учитывая, что это удалит её данные.
+
+## Возможности
+
+| | Android | Windows | macOS |
+|---|:---:|:---:|:---:|
+| HTTPS, Ecast и Blobcast | ✓ | ✓ | ✓ |
+| p50, p95 и стабильность | ✓ | ✓ | ✓ |
+| Рекомендация связки | ✓ | ✓ | ✓ |
+| DNS / TCP / TLS / IP назначения | — | ✓ | ✓ |
+| Настройка Steam и откат | — | ✓ | ✓ |
+| Выбор резервного backend при запуске (экспериментально) | — | ✓ | ✓ |
 
 ## Что проверяется
 
@@ -127,5 +151,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 - `.github/workflows/ci.yml` — проверки Android, тесты desktop на Windows/macOS/Linux и автоматическая публикация APK/ZIP/SHA-256.
 
 См. [CHANGELOG](CHANGELOG.md), [настройку публикации](docs/releasing.md), [политику безопасности](SECURITY.md).
+
+Значок Obtainium предоставлен [проектом Obtainium](https://github.com/ImranR98/Obtainium), способ подключения описан в [документации Obtainium](https://wiki.obtainium.imranr.dev/deep_links/).
 
 Проект не аффилирован с Jackbox Games, What If?, Клюквой, RuJackbox или другими перечисленными сервисами. Названия и домены используются для идентификации совместимых инструментов.
