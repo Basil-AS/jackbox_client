@@ -27,6 +27,20 @@ public final class Ranker {
         controller = controllerFor(results, backend==null?null:backend.endpoint.id, false, null, null);
         return new Choice(backend, controller);
     }
+    /** Official pair status: prefers Ecast, falls back to Blobcast, paired only with jackbox.tv. */
+    public static Choice officialChoice(List<Result> results) {
+        Result ecast = null, blobcast = null;
+        for (Result r : results) {
+            if (!eligible(r)) continue;
+            if ("official-ecast".equals(r.endpoint.id)) ecast = r;
+            else if ("official-blobcast".equals(r.endpoint.id)) blobcast = r;
+        }
+        Result backend = ecast != null ? ecast : blobcast;
+        if (backend == null) return new Choice(null, null);
+        Result controller = controllerFor(results, backend.endpoint.id, true, null, null);
+        if (controller == null) return new Choice(null, null);
+        return new Choice(backend, controller);
+    }
     /** Restrict to the room's chosen backend. Never change that backend here. */
     public static Result controllerFor(List<Result> results, String backendId, boolean official,
                                        String preferredId, String excludedId) {

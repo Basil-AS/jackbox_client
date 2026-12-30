@@ -2,7 +2,7 @@
 
 # Jackbox Client
 
-**Открытый игровой клиент Jackbox для Android · Диагностика Android, Windows и macOS**
+**Открытый игровой клиент Jackbox для Android · Диагностика и настройка Steam для Windows, macOS и Linux**
 
 <a href="https://github.com/Basil-AS/jackbox_client/releases"><img alt="Get it on GitHub" src="assets/get-github.svg" width="228" height="64"></a>
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBasil-AS%2Fjackbox_client"><img alt="Get it on Obtainium" src="assets/get-obtainium.svg" width="228" height="64"></a>
@@ -11,8 +11,9 @@
 [![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_client?include_prereleases)](https://github.com/Basil-AS/jackbox_client/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)](#android)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-и-macos-команды)
-[![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-и-macos-команды)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-macos-и-linux-команды)
+[![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-macos-и-linux-команды)
+[![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)](#windows-macos-и-linux-команды)
 
 </div>
 
@@ -25,6 +26,7 @@
 - **Android 8+**: скачайте APK, установите, выберите контроллер и нажмите «Играть». Для проверки серверов переключитесь на «Диагностика». Не требуется аккаунт приложения.
 - **Windows 10/11**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-windows.cmd`.
 - **macOS**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-macos.command` через Terminal. При необходимости выдайте право запуска: `chmod +x check-macos.command`.
+- **Linux**: распакуйте архив desktop, убедитесь в наличии Python 3.10+ и `curl` 7.70+ и запустите `./check-linux.sh` (при необходимости: `chmod +x check-linux.sh`).
 - **Obtainium**: добавьте репозиторий кнопкой выше или вставьте `https://github.com/Basil-AS/jackbox_client` вручную в приложение. Стабильные APK с постоянной подписью предназначены для автоматических обновлений. Для preview при необходимости включите предварительные релизы; обновление поверх старого preview не гарантируется.
 - Для настольной версии нужен системный curl 7.70+ (`curl --version`; в PowerShell — `curl.exe --version`).
 
@@ -32,17 +34,17 @@ APK с суффиксом `preview` — тестовая сборка, не пр
 
 ## Возможности
 
-| | Android | Windows | macOS |
-|---|:---:|:---:|:---:|
-| Встроенный игровой контроллер | ✓ | — | — |
-| Выбор русского или официального контроллера | ✓ | — | — |
-| Защита от случайного выхода и ручное восстановление | ✓ | — | — |
-| HTTPS, Ecast и Blobcast | ✓ | ✓ | ✓ |
-| p50, p95 и стабильность | ✓ | ✓ | ✓ |
-| Рекомендация связки | ✓ | ✓ | ✓ |
-| DNS / TCP / TLS / IP назначения | — | ✓ | ✓ |
-| Настройка Steam и откат | — | ✓ | ✓ |
-| Выбор резервного backend при запуске (экспериментально) | — | ✓ | ✓ |
+| | Android | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|:---:|
+| Встроенный игровой контроллер | ✓ | — | — | — |
+| Выбор русского или официального контроллера | ✓ | — | — | — |
+| Защита от случайного выхода и ручное восстановление | ✓ | — | — | — |
+| HTTPS, Ecast и Blobcast | ✓ | ✓ | ✓ | ✓ |
+| p50, p95 и стабильность | ✓ | ✓ | ✓ | ✓ |
+| Рекомендация связки (альтернативная и официальная) | ✓ | ✓ | ✓ | ✓ |
+| DNS / TCP / TLS / IP назначения | — | ✓ | ✓ | ✓ |
+| Настройка Steam и откат | — | ✓ | ✓ | ✓ |
+| Выбор резервного backend при запуске (`auto` / `auto-official`) | — | ✓ | ✓ | ✓ |
 
 ## Что проверяется
 
@@ -83,13 +85,13 @@ APK с суффиксом `preview` — тестовая сборка, не пр
 - Нативный интерфейс, светлая/тёмная тема; без рекламы, аккаунтов, аналитики или отдельного сервера проекта.
 - Обычный тест ограничен бюджетом 30 секунд; расширенный — 60 секунд. Незавершённые пробы не засчитываются как успешные.
 
-## Windows и macOS: команды
+## Windows, macOS и Linux: команды
 
 Выполняйте из распакованного каталога `desktop`. Для проверки Steam закрывать не нужно.
 
-**macOS (fish):**
+**macOS / Linux:**
 
-```fish
+```sh
 python3 jackboxctl.py test
 python3 jackboxctl.py test --samples 5
 ```
@@ -101,13 +103,13 @@ py -3 .\jackboxctl.py test
 py -3 .\jackboxctl.py test --samples 5
 ```
 
-Дополнительно настольная версия показывает DNS, TCP, TLS и IP назначения. Результаты остаются локально. Не публикуйте личные отчёты без проверки.
+Дополнительно настольная версия показывает DNS, TCP, TLS, IP назначения и статус официальной связки (`ecast.jackboxgames.com` + `jackbox.tv`). Результаты остаются локально. Не публикуйте личные отчёты без проверки.
 
 ### Массовая настройка Steam
 
-**Полностью завершите Steam** перед записью. Начните с предварительного просмотра, затем одного пакета. Пример macOS:
+**Полностью завершите Steam** перед записью. Начните с предварительного просмотра, затем одного пакета. Пример macOS / Linux:
 
-```fish
+```sh
 python3 jackboxctl.py set klucva --dry-run
 python3 jackboxctl.py set klucva --pack 3
 # После проверки запуска и комнаты снова закройте Steam:
@@ -122,24 +124,24 @@ py -3 .\jackboxctl.py set klucva --pack 3
 py -3 .\jackboxctl.py set klucva
 ```
 
-Режимы: `klucva`, `rujackbox`, `klucva-port`, `official` (убрать переопределение), `best` (выбрать доступный API сейчас), `auto` (экспериментально выбрать API при следующем запуске игры).
+Режимы: `klucva`, `rujackbox`, `klucva-port`, `official` (убрать переопределение), `best` (выбрать доступный альтернативный API сейчас), `auto` (экспериментально выбрать альтернативный API при запуске игры), `auto-official` (сначала проверить официальный API и при недоступности переключиться на альтернативный).
 
-```fish
+```sh
 python3 jackboxctl.py set best --dry-run
 python3 jackboxctl.py set best
 python3 jackboxctl.py restore --dry-run
 python3 jackboxctl.py restore
 ```
 
-В Windows вместо `python3` используйте `py -3`. Скрипт ищет установленные Party Pack по локальным Steam-манифестам, учитывает дополнительные библиотеки, сохраняет остальные параметры запуска и полную резервную копию VDF. При конфликте с внешней правкой останавливается. Можно ограничить изменение `--pack N` или выбрать локальный аккаунт через `--account`. Для нестандартной установки задайте `JACKBOX_STEAM_DIR`.
+В Windows вместо `python3` используйте `py -3`. Скрипт ищет установленные Party Pack по локальным Steam-манифестам, учитывает дополнительные библиотеки, сохраняет остальные параметры запуска и полную резервную копию VDF. В Linux автоматически проверяются нативные каталоги Steam (`$XDG_DATA_HOME/Steam`, `~/.local/share/Steam`, `~/.steam/debian-installation`, `~/.steam/steam`), Flatpak (`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`) и Snap; резервные копии и состояние хранятся в `$XDG_STATE_HOME/jackboxctl` (`~/.local/state/jackboxctl`). При обнаружении нескольких установок Steam или конфликте с внешней правкой скрипт останавливается. Можно ограничить изменение `--pack N` или выбрать локальный аккаунт через `--account`. Для нестандартной установки задайте `JACKBOX_STEAM_DIR` (и при необходимости `JACKBOX_STATE_DIR`).
 
-**Экспериментальное резервирование:** `set auto --pack 3 --dry-run`, затем без `--dry-run`. Использует `%command%` и абсолютный путь к локальному скрипту; не переносите его после настройки. Применяйте только после теста на одном пакете, поскольку Steam и разные игры могут по-разному обрабатывать wrapper. Если API не отвечает, автоматический запуск не продолжится. Восстановление — `restore --pack 3` при закрытом Steam. Не переключает сервер у уже открытой комнаты.
+**Экспериментальное резервирование:** `set auto --pack 3 --dry-run` (или `set auto-official --pack 3 --dry-run`), затем без `--dry-run`. Использует `%command%` и абсолютный путь к локальному скрипту; не переносите его после настройки. Применяйте только после теста на одном пакете, поскольку Steam и разные игры могут по-разному обрабатывать wrapper. Если API не отвечает, автоматический запуск не продолжится. Восстановление — `restore --pack 3` при закрытом Steam. Не переключает сервер у уже открытой комнаты.
 
 ### Проверка своей комнаты
 
 После создания комнаты можно проверить **только собственный** код (пример-заглушка):
 
-```fish
+```sh
 python3 jackboxctl.py room ABCD --backend klucva
 ```
 
@@ -167,9 +169,9 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 В Windows для Gradle используйте `gradlew.bat`. Для запуска инструментального smoke-теста на подключённом эмуляторе/устройстве: `./gradlew :app:connectedDebugAndroidTest`.
 
 - `app/` — нативный Java Android-клиент.
-- `desktop/` — CLI и запускаемые скрипты.
+- `desktop/` — CLI и запускаемые скрипты (`check-windows.cmd`, `check-macos.command`, `check-linux.sh`).
 - `tests/` — автономные тесты ранжирования, сетевых результатов, VDF, отката и конфликтов.
-- `.github/workflows/ci.yml` — проверки Android, тесты desktop на Windows/macOS/Linux и автоматическая публикация APK/ZIP/SHA-256.
+- `.github/workflows/ci.yml` — проверки Android, тесты desktop на Windows/macOS/Linux и автоматическая публикация APK, desktop ZIP, SPDX SBOM, `SHA256SUMS.txt` и GitHub Artifact Attestations.
 
 См. [план игрового клиента и матрицу подтверждений](docs/client-roadmap.md), [CHANGELOG](CHANGELOG.md), [настройку публикации](docs/releasing.md), [политику безопасности](SECURITY.md).
 

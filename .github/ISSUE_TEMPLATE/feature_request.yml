@@ -1,0 +1,29 @@
+name: Предложить улучшение
+description: Предложить новую функцию или улучшение для Android-клиента или JackboxCTL
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Компонент
+      options:
+        - Android (игровой клиент / диагностика)
+        - Desktop CLI (Windows / macOS / Linux)
+        - Документация / CI / Релизы
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает
+      placeholder: Опишите сценарий использования и текущее ограничение.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      placeholder: Опишите желаемое поведение, интерфейс или команду CLI.
+    validations:
+      required: true

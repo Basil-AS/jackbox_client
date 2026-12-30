@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Jackbox network probe and reversible Steam launch-option manager (Windows/macOS).
+"""Jackbox network probe and reversible Steam launch-option manager (Windows/macOS/Linux).
 No third-party Python packages; uses the operating system curl.
 """
 from __future__ import annotations
@@ -10,37 +10,116 @@ import datetime as dt
 import json
 import math
 import os
-from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
 import stat
-import platform
 import statistics
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
-VERSION = "0.1.0"
+DEFAULT_VERSION = "0.3.0"
+
+
+def resolve_version() -> str:
+    props = Path(__file__).resolve().parents[1] / "version.properties"
+    try:
+        for line in props.read_text(encoding="utf-8").splitlines():
+            if line.startswith("versionName="):
+                val = line.split("=", 1)[1].strip()
+                if val:
+                    return val
+    except OSError:
+        pass
+    return DEFAULT_VERSION
+
+
+VERSION = resolve_version()
 WINDOWS = platform.system() == "Windows"
+MACOS = platform.system() == "Darwin"
+LINUX = platform.system() == "Linux"
 
-def steam_dir():
-    override = os.environ.get("JACKBOX_STEAM_DIR")
+
+def linux_steam_candidates(home: Path, env=None) -> list[Path]:
+    env = env if env is not None else os.environ
+    xdg_data = Path(env.get("XDG_DATA_HOME") or (home / ".local/share")).expanduser()
+    return [
+        xdg_data / "Steam",
+        home / ".steam/debian-installation",
+        home / ".steam/steam",
+        home / ".steam/root",
+        home / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+        home / "snap/steam/common/.local/share/Steam",
+    ]
+
+
+def active_linux_steam_dirs(home: Path | None = None, env=None) -> list[Path]:
+    home = home or Path.home()
+    seen: set[Path] = set()
+    found: list[Path] = []
+    for cand in linux_steam_candidates(home, env):
+        if not cand.exists():
+            continue
+        if not ((cand / "userdata").is_dir() or (cand / "steamapps").is_dir()):
+            continue
+        try:
+            resolved = cand.resolve()
+        except OSError:
+            resolved = cand
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        found.append(cand)
+    return found
+
+
+def steam_dir(system: str | None = None, home: Path | None = None, env=None) -> Path:
+    env = env if env is not None else os.environ
+    override = env.get("JACKBOX_STEAM_DIR")
     if override:
         return Path(override).expanduser()
-    if WINDOWS:
+    system = system or platform.system()
+    home = home or Path.home()
+    if system == "Windows":
         try:
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
                 return Path(winreg.QueryValueEx(key, "SteamPath")[0])
         except OSError:
-            return Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"
-    return Path.home() / "Library/Application Support/Steam"
+            return Path(env.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"
+    if system == "Darwin":
+        return home / "Library/Application Support/Steam"
+    active = active_linux_steam_dirs(home, env)
+    if active:
+        return active[0]
+    candidates = linux_steam_candidates(home, env)
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return candidates[0]
+
+
+def state_dir(system: str | None = None, home: Path | None = None, env=None) -> Path:
+    env = env if env is not None else os.environ
+    override = env.get("JACKBOX_STATE_DIR")
+    if override:
+        return Path(override).expanduser()
+    system = system or platform.system()
+    home = home or Path.home()
+    if system == "Windows":
+        return Path(env.get("LOCALAPPDATA", str(home))) / "JackboxCTL"
+    if system == "Darwin":
+        return home / "Library/Application Support/JackboxCTL"
+    xdg_state = Path(env.get("XDG_STATE_HOME") or (home / ".local/state")).expanduser()
+    return xdg_state / "jackboxctl"
+
 
 STEAM = steam_dir()
-STATE = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "JackboxCTL"
-         if WINDOWS else Path.home() / "Library/Application Support/JackboxCTL")
+STATE = state_dir()
 BACKENDS = {
     "klucva": "jb-ecast.klucva.ru",
     "rujackbox": "server.rujackbox.loamfy.com",
@@ -56,6 +135,13 @@ CONTROLLERS = {
     "Official": "jackbox.tv",
     "Unverified 1": "jb.klucva.tv",
     "Unverified 2": "jackbox.website",
+}
+COMPATIBLE_CONTROLLERS = {
+    "klucva": ("WI", "RU", "The Box", "TrGu"),
+    "rujackbox": ("WI", "RU"),
+    "klucva-port": (),
+    "official": ("Official",),
+    "official-legacy": ("Official",),
 }
 INVALID_CODE = "0000"  # not a normal four-letter game code; never enumerate rooms
 API_PATH = "/api/v2/rooms/" + INVALID_CODE
@@ -96,7 +182,7 @@ def request(host, path, timeout, origin=None, follow=False):
             "--connect-timeout", str(min(2, timeout)),
             "--max-time", str(timeout), "--max-filesize", "2097152",
             "--proto", "=https", "--proto-redir", "=https",
-            "--user-agent", "JackboxCTL/0.1 (connectivity check)",
+            "--user-agent", f"JackboxCTL/{VERSION} (connectivity check)",
             "--dump-header", str(headers_path), "--output", str(body_path),
             "--write-out", "%{json}",
         ]
@@ -106,19 +192,21 @@ def request(host, path, timeout, origin=None, follow=False):
             args += ["--header", "Origin: " + origin]
         args += ["https://" + host + path]
         try:
-            cp = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout + 2)
+            cp = subprocess.run(
+                args, check=False, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=timeout + 2,
+            )
             data = json.loads(cp.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "error": str(e), "code": 0}
         code = int(data.get("response_code", data.get("http_code", 0)))
         ctype = str(data.get("content_type") or "").lower()
         body_json = None
-        if body_path.exists() and body_path.stat().st_size <= 2_097_152:
-            if "json" in ctype or path != "/":
-                try:
-                    body_json = json.loads(body_path.read_bytes())
-                except (ValueError, UnicodeError):
-                    pass
+        if body_path.exists() and body_path.stat().st_size <= 2_097_152 and ("json" in ctype or path != "/"):
+            try:
+                body_json = json.loads(body_path.read_bytes())
+            except (ValueError, UnicodeError):
+                pass
         headers = headers_path.read_text(errors="replace") if headers_path.exists() else ""
         cors = re.findall(r"(?im)^access-control-allow-origin:\s*([^\r\n]+)", headers)
         return {
@@ -170,7 +258,7 @@ def summarize(samples, kind):
     }
 
 
-def scan(samples=3, timeout=3, backends_only=False):
+def scan(samples=3, timeout=3, backends_only=False, include_official=False):
     if not shutil.which(CURL):
         raise RuntimeError("Нужен curl 7.70+ в PATH.")
     targets = []
@@ -180,7 +268,7 @@ def scan(samples=3, timeout=3, backends_only=False):
         for name, host in CATALOGS.items():
             targets.append(("catalog", name, host, "/", "http"))
     for name, host in BACKENDS.items():
-        if backends_only and name.startswith("official"):
+        if backends_only and name.startswith("official") and not (include_official and name == "official"):
             continue
         targets.append(("backend", name, host, "/", "http"))
         if name != "official-legacy":
@@ -189,7 +277,7 @@ def scan(samples=3, timeout=3, backends_only=False):
             targets.append(("backend", name, host, LEGACY_PATH, "api"))
 
     def check(t):
-        group, name, host, path, kind = t
+        group, _name, host, path, kind = t
         results = [request(host, path, timeout, follow=group != "backend")
                    for _ in range(samples)]
         return t, summarize(results, kind)
@@ -240,6 +328,37 @@ def fmt(value):
     return "—" if value is None or not math.isfinite(value) else f"{value:.0f}"
 
 
+def select_controller(rows, backend_name) -> str | None:
+    allowed = COMPATIBLE_CONTROLLERS.get(backend_name, ())
+    confirmed = []
+    for controller in allowed:
+        s = row_data(rows, "controller", controller, "/")
+        if s and s["good"] == s["n"]:
+            confirmed.append((s["score"], controller))
+    if not confirmed:
+        return None
+    confirmed.sort()
+    wi = next((c for c in confirmed if c[1] == "WI"), None)
+    if wi and wi[0] <= confirmed[0][0] + 150:
+        return "WI"
+    return confirmed[0][1]
+
+
+def official_pair_status(rows) -> tuple[bool, str]:
+    off_ctrl = row_data(rows, "controller", "Official", "/")
+    ctrl_ok = bool(off_ctrl and off_ctrl["good"] == off_ctrl["n"])
+    off_api = row_data(rows, "backend", "official", API_PATH)
+    off_root = row_data(rows, "backend", "official", "/")
+    leg_api = row_data(rows, "backend", "official-legacy", LEGACY_PATH)
+    if ctrl_ok and off_api and off_api["good"] == off_api["n"]:
+        return True, "доступна (ecast.jackboxgames.com + jackbox.tv; переопределение Steam не требуется / set official)"
+    if ctrl_ok and leg_api and leg_api["good"] == leg_api["n"]:
+        return True, "доступен только Blobcast (blobcast.jackboxgames.com + jackbox.tv; старые выпуски)"
+    if ctrl_ok and off_root and off_root["good"] == off_root["n"]:
+        return False, "только HTTPS без подтверждения API комнаты"
+    return False, "недоступна или нестабильна в текущей сети"
+
+
 def show(rows):
     print("TTFB: время до первого байта, мс. HTTP/API — разные пробы.")
     print(f"{'Сервис':<22} {'проба':<7} {'OK':<5} {'HTTP':<13} {'DNS':>5} {'TCP':>5} {'TLS':>5} {'p50':>5} {'p95':>5}  IP")
@@ -250,22 +369,23 @@ def show(rows):
               f"{fmt(s['median']):>5} {fmt(s['p95']):>5}  {s['ip']}")
     name, confidence = select_backend(rows)
     confirmed = []
-    for controller in (() if name == "klucva-port" else ("WI", "RU") if name == "rujackbox" else ("WI", "RU", "The Box", "TrGu")):
-        name2 = controller
-        s = row_data(rows, "controller", name2, "/")
+    for controller in COMPATIBLE_CONTROLLERS.get(name, ()):
+        s = row_data(rows, "controller", controller, "/")
         if s and s["good"] == s["n"]:
-            confirmed.append((s["score"], name2))
+            confirmed.append((s["score"], controller))
     if confirmed:
         confirmed.sort()
         print(f"\nБыстрее по HTTPS: {CONTROLLERS[confirmed[0][1]]}")
-        wi = next((c for c in confirmed if c[1] == "WI"), None)
-        chosen = "WI" if wi and wi[0] <= confirmed[0][0]+150 else confirmed[0][1]
-        print(f"Рекомендованный контроллер: {CONTROLLERS[chosen]} (совместимость комнаты надо подтвердить)")
+        chosen = select_controller(rows, name)
+        if chosen:
+            print(f"Рекомендованный контроллер: {CONTROLLERS[chosen]} (совместимость комнаты надо подтвердить)")
     if name == "klucva-port":
         print("Контроллер для альтернативного порта не подтверждён: выберите вручную.")
     print("Рекомендованный backend:", name or "нет", "—", confidence)
     if name:
         print("Параметр Steam: -jbg.config serverUrl=" + BACKENDS[name])
+    _, official_msg = official_pair_status(rows)
+    print("Официальная связка:", official_msg)
 
 
 # Lossless, small KeyValues text parser. It edits token ranges rather than
@@ -335,7 +455,7 @@ def parse(text):
 
 def lookup(node, key):
     if not isinstance(node, Node):
-        raise ValueError("Expected VDF object")
+        raise ValueError("Expected VDF object")  # noqa: TRY004
     matches = [e for e in node.entries if e.key.casefold() == key.casefold()]
     if len(matches) > 1:
         raise ValueError("Ambiguous VDF key: " + key)
@@ -373,7 +493,7 @@ def edit(text, keys, new):
                 inner = quote(k) + "\n{\n" + inner + "\n}"
             return text[:parent.close] + "\n" + inner + "\n" + text[parent.close:]
         if not isinstance(e.value, Node):
-            raise ValueError("Not a VDF block: " + key)
+            raise ValueError("Not a VDF block: " + key)  # noqa: TRY004
         parent = e.value
     e = lookup(parent, keys[-1])
     if e:
@@ -394,16 +514,42 @@ def read_vdf(path):
 
 def steam_closed():
     if WINDOWS:
-        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace")
+        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], check=False, capture_output=True, text=True, errors="replace")
         if p.returncode != 0:
             raise RuntimeError("Не удалось проверить процессы Steam; закройте Steam и повторите.")
         if re.search(r'(?im)^"(?:steam|steamwebhelper)\.exe",', p.stdout):
             raise RuntimeError("Полностью закройте Steam (Steam → Exit), затем повторите.")
         return
-    for name in ("steam_osx", "steam", "Steam", "steamwebhelper"):
-        p = subprocess.run(["pgrep", "-x", name], capture_output=True)
+    hint = "Steam → Quit Steam" if MACOS else "Steam → Exit / Выход"
+    steam_names = ("steam_osx", "steam", "Steam", "steamwebhelper")
+    if LINUX and Path("/proc").is_dir():
+        uid = os.getuid() if hasattr(os, "getuid") else None
+        inspected = 0
+        try:
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    if uid is not None and entry.stat().st_uid != uid:
+                        continue
+                    comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+                inspected += 1
+                if comm in steam_names:
+                    raise RuntimeError(f"Полностью закройте Steam ({hint}), затем повторите.")
+        except OSError:
+            inspected = 0
+        if inspected > 0:
+            return
+    for name in steam_names:
+        cmd = ["pgrep", "-u", str(os.getuid()), "-x", name] if hasattr(os, "getuid") else ["pgrep", "-x", name]
+        try:
+            p = subprocess.run(cmd, check=False, capture_output=True)
+        except FileNotFoundError as exc:
+            raise RuntimeError("Не удалось проверить процессы Steam (pgrep не найден).") from exc
         if p.returncode == 0:
-            raise RuntimeError("Полностью закройте Steam (Steam → Quit Steam), затем повторите.")
+            raise RuntimeError(f"Полностью закройте Steam ({hint}), затем повторите.")
         if p.returncode != 1:
             raise RuntimeError("Не удалось проверить процессы Steam.")
 
@@ -457,7 +603,7 @@ def config_for(account):
     raise ValueError("Не удалось однозначно определить аккаунт. Используйте --account ACCOUNT_ID.")
 
 
-SERVER_OPT = re.compile(r'(?<!\S)-jbg\.config\s+(?:"serverUrl=[^"]*"|serverUrl=(?:"[^"]*"|\S+))', re.I)
+SERVER_OPT = re.compile(r'(?<!\S)-jbg\.config\s+(?:"serverUrl=[^"]*"|serverUrl=(?:"[^"]*"|\S+))', re.IGNORECASE)
 
 
 def base_options(old):
@@ -471,11 +617,12 @@ def base_options(old):
 
 def desired_options(mode, old):
     base = base_options(old)
-    if mode == "auto":
+    if mode in ("auto", "auto-official"):
         # Steam on macOS doesn't provide a shell; invoke Python directly.
         if '"' in sys.executable or '"' in str(Path(__file__).resolve()):
             raise ValueError("Unsupported quote in executable path")
-        prefix = f'"{sys.executable}" "{Path(__file__).resolve()}" _wrap %command%'
+        flag = " --prefer-official" if mode == "auto-official" else ""
+        prefix = f'"{sys.executable}" "{Path(__file__).resolve()}" _wrap{flag} %command%'
         return (prefix + " " + base).strip()
     if mode == "official":
         return base
@@ -493,10 +640,17 @@ def store_state(path, obj):
 def apply(mode, args, restore=False):
     if not args.dry_run:
         steam_closed()
+    if LINUX and not os.environ.get("JACKBOX_STEAM_DIR") and STEAM == steam_dir():
+        dirs = [d for d in active_linux_steam_dirs()
+                if list((d / "userdata").glob("*/config/localconfig.vdf"))]
+        if len(dirs) > 1:
+            raise ValueError(
+                "Найдено несколько установок Steam (например, нативная и Flatpak/Snap). "
+                "Укажите нужную через JACKBOX_STEAM_DIR."
+            )
     account, path = config_for(args.account)
     old_bytes = path.read_bytes()
     text = old_bytes.decode("utf-8")
-    initial = text
     root = parse(text)
     steam_node = get_node(root, APPS_PATH[:-1])
     if steam_node is None:
@@ -565,9 +719,22 @@ def apply(mode, args, restore=False):
 
 def wrap(argv):
     # Run only when explicitly set as launch options.
+    argv = list(argv)
+    prefer_official = False
+    if argv and argv[0] == "--prefer-official":
+        prefer_official = True
+        argv.pop(0)
     if not argv:
         raise ValueError("Steam did not expand %command%. Switch back to static mode.")
-    mode, why = select_backend(scan(2, 2.5, True), require_api=True)
+    rows = scan(2, 2.5, backends_only=True, include_official=prefer_official)
+    mode = None
+    why = ""
+    if prefer_official:
+        off_api = row_data(rows, "backend", "official", API_PATH)
+        if off_api and off_api["good"] == off_api["n"]:
+            mode, why = "official", "API отвечает"
+    if mode is None:
+        mode, why = select_backend(rows, require_api=True)
     private_dir(STATE)
     with (STATE/"launch.log").open("a", encoding="utf-8") as f:
         print(dt.datetime.now().isoformat(timespec="seconds"), mode, why, file=f)
@@ -575,13 +742,13 @@ def wrap(argv):
         raise RuntimeError("Все альтернативные backend недоступны; игра не запущена.")
     # Use the exact Steam-provided command. For an app bundle, resolve its
     # declared executable rather than guessing which binary is the launcher.
-    argv = list(argv)
     first = Path(argv[0])
     if first.is_dir() and first.suffix == ".app":
         with (first/"Contents/Info.plist").open("rb") as f:
             executable = plistlib.load(f)["CFBundleExecutable"]
         argv[0] = str(first/"Contents/MacOS"/executable)
-    argv += ["-jbg.config", "serverUrl="+BACKENDS[mode]]
+    if mode != "official":
+        argv += ["-jbg.config", "serverUrl="+BACKENDS[mode]]
     if WINDOWS:
         sys.exit(subprocess.call(argv))
     os.execvp(argv[0], argv)
@@ -614,12 +781,12 @@ def main():
     s = sub.add_parser("test", help="Network probes")
     s.add_argument("--samples", type=int, choices=range(1,11), default=3)
     s.add_argument("--timeout", type=float, default=3)
-    s = sub.add_parser("set", help="Batch set Steam launch options")
-    s.add_argument("mode", choices=["klucva", "rujackbox", "klucva-port", "official", "best", "auto"])
-    for s in (s, sub.add_parser("restore", help="Restore only managed launch options")):
-        s.add_argument("--pack", type=int, action="append")
-        s.add_argument("--account")
-        s.add_argument("--dry-run", action="store_true")
+    set_parser = sub.add_parser("set", help="Batch set Steam launch options")
+    set_parser.add_argument("mode", choices=["klucva", "rujackbox", "klucva-port", "official", "best", "auto", "auto-official"])
+    for parser in (set_parser, sub.add_parser("restore", help="Restore only managed launch options")):
+        parser.add_argument("--pack", type=int, action="append")
+        parser.add_argument("--account")
+        parser.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("room", help="Read-only lookup of YOUR room")
     r.add_argument("code")
     r.add_argument("--backend", choices=list(BACKENDS), required=True)

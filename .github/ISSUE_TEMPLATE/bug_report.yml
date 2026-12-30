@@ -1,0 +1,56 @@
+name: Сообщить об ошибке
+description: Сообщить о проблеме в Android-приложении или терминальной утилите JackboxCTL
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не публикуйте реальные коды комнат, личные IP-адреса, локальные пути, содержимое `localconfig.vdf`, ключи подписи и другие личные данные. Используйте обезличенные примеры (`example.com`, `ABCD`, `/path/to/Steam`).
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Android
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения / утилиты
+      placeholder: "Например: 0.3.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Запустите ...
+        2. Выберите ...
+        3. Наблюдайте ошибку ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Проверка конфиденциальности
+      options:
+        - label: Подтверждаю, что отчёт не содержит личных данных, реальных кодов комнат, IP-адресов и файлов Steam VDF
+          required: true

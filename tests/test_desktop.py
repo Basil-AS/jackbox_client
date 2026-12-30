@@ -1,11 +1,11 @@
 import importlib.util
-import unittest
 import os
 import sys
 import tempfile
+import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
-from argparse import Namespace
 
 spec = importlib.util.spec_from_file_location("jbc", Path(__file__).resolve().parents[1] / "desktop/jackboxctl.py")
 m = importlib.util.module_from_spec(spec)
@@ -111,7 +111,117 @@ class DesktopTests(unittest.TestCase):
         with patch.dict(os.environ, {"JACKBOX_STEAM_DIR": "example-steam"}):
             self.assertEqual(m.steam_dir(), Path("example-steam"))
 
-def sample(code=200,t=10,ok=True,json=False):
-    return {"ok":ok,"code":code,"ttfb":t,"dns":2,"tcp":3,"tls":4,"json":json,"type":"application/json" if json else "text/html","ip":"127.0.0.1"}
-def row(name,path,data):
-    return ("backend",name,m.BACKENDS[name],path,"api" if path != "/" else "http"), m.summarize(data,"api" if path!="/" else "http")
+    def test_linux_paths_and_dedup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            native = home / ".local/share/Steam"
+            (native / "userdata/123/config").mkdir(parents=True)
+            (native / "userdata/123/config/localconfig.vdf").write_text(VDF, encoding="utf-8")
+            self.assertEqual(m.steam_dir("Linux", home, {}), native)
+            self.assertEqual(m.state_dir("Linux", home, {}), home / ".local/state/jackboxctl")
+            self.assertEqual(
+                m.state_dir("Linux", home, {"XDG_STATE_HOME": str(home / "custom-state")}),
+                home / "custom-state/jackboxctl",
+            )
+            if os.name != "nt":
+                (home / ".steam").mkdir(exist_ok=True)
+                (home / ".steam/steam").symlink_to(native)
+                self.assertEqual(len(m.active_linux_steam_dirs(home, {})), 1)
+            flatpak = home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"
+            (flatpak / "userdata/456/config").mkdir(parents=True)
+            (flatpak / "userdata/456/config/localconfig.vdf").write_text(VDF, encoding="utf-8")
+            self.assertEqual(len(m.active_linux_steam_dirs(home, {})), 2)
+            with (
+                patch.object(m, "LINUX", True),
+                patch.object(m, "STEAM", native),
+                patch.object(m, "steam_dir", return_value=native),
+                patch.object(m, "active_linux_steam_dirs", return_value=[native, flatpak]),
+                patch.dict(os.environ, {}, clear=False),
+            ):
+                os.environ.pop("JACKBOX_STEAM_DIR", None)
+                with self.assertRaises(ValueError):
+                    m.apply("klucva", Namespace(pack=None, account=None, dry_run=True))
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            snap = home / "snap/steam/common/.local/share/Steam"
+            (snap / "steamapps").mkdir(parents=True)
+            self.assertEqual(m.steam_dir("Linux", home, {}), snap)
+
+    def test_official_and_compatible_pairs(self):
+        ctrl_rows = dict([
+            ctrl_row("WI", [sample(200, 120)] * 2),
+            ctrl_row("RU", [sample(200, 40)] * 2),
+            ctrl_row("The Box", [sample(200, 20)] * 2),
+            ctrl_row("Official", [sample(200, 50)] * 2),
+            row("official", m.API_PATH, [sample(404, 55, json=True)] * 2),
+            row("klucva", m.API_PATH, [sample(404, 60, json=True)] * 2),
+        ])
+        self.assertEqual(m.select_controller(ctrl_rows, "klucva"), "WI")
+        self.assertEqual(m.select_controller(ctrl_rows, "rujackbox"), "WI")
+        self.assertIsNone(m.select_controller(ctrl_rows, "klucva-port"))
+        ok, msg = m.official_pair_status(ctrl_rows)
+        self.assertTrue(ok)
+        self.assertIn("ecast.jackboxgames.com", msg)
+        only_thebox = dict([ctrl_row("The Box", [sample(200, 20)] * 2)])
+        self.assertIsNone(m.select_controller(only_thebox, "rujackbox"))
+        https_only = dict([
+            ctrl_row("Official", [sample(200, 50)] * 2),
+            row("official", "/", [sample(200, 50)] * 2),
+        ])
+        ok2, msg2 = m.official_pair_status(https_only)
+        self.assertFalse(ok2)
+        self.assertIn("HTTPS", msg2)
+        opt = m.desired_options("auto-official", "-foo")
+        self.assertIn("_wrap --prefer-official %command%", opt)
+        with tempfile.TemporaryDirectory() as tmp:
+            m.STATE = Path(tmp) / "State"
+            exec_calls = []
+            def fake_exec(prog, argv):
+                exec_calls.append((prog, list(argv)))
+            with (
+                patch.object(m, "WINDOWS", False),
+                patch.object(m, "os") as fake_os,
+                patch.object(m, "scan", return_value=ctrl_rows),
+            ):
+                fake_os.execvp.side_effect = fake_exec
+                m.wrap(["--prefer-official", "/bin/game", "--arg"])
+                self.assertEqual(exec_calls[-1][1], ["/bin/game", "--arg"])
+            fallback_rows = dict([
+                row("official", m.API_PATH, [sample(0, ok=False)] * 2),
+                row("klucva", m.API_PATH, [sample(404, 60, json=True)] * 2),
+            ])
+            with (
+                patch.object(m, "WINDOWS", False),
+                patch.object(m, "os") as fake_os,
+                patch.object(m, "scan", return_value=fallback_rows),
+            ):
+                fake_os.execvp.side_effect = fake_exec
+                m.wrap(["--prefer-official", "/bin/game"])
+                self.assertEqual(
+                    exec_calls[-1][1],
+                    ["/bin/game", "-jbg.config", "serverUrl=jb-ecast.klucva.ru"],
+                )
+
+    def test_version_synced(self):
+        self.assertEqual(m.DEFAULT_VERSION, m.resolve_version())
+
+
+def sample(code=200, t=10, ok=True, json=False):
+    return {
+        "ok": ok, "code": code, "ttfb": t, "dns": 2, "tcp": 3, "tls": 4,
+        "json": json, "type": "application/json" if json else "text/html", "ip": "127.0.0.1",
+    }
+
+
+def row(name, path, data):
+    return (
+        ("backend", name, m.BACKENDS[name], path, "api" if path != "/" else "http"),
+        m.summarize(data, "api" if path != "/" else "http"),
+    )
+
+
+def ctrl_row(name, data):
+    return (
+        ("controller", name, m.CONTROLLERS[name], "/", "http"),
+        m.summarize(data, "http"),
+    )

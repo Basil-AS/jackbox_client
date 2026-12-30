@@ -81,8 +81,16 @@ public final class CoreTest {
         check(Ranker.controllerFor(Arrays.asList(wi,ru),"rujackbox",false,"ru",null)==ru,"respect selected controller");
         check(Ranker.controllerFor(Arrays.asList(wi,ru),"rujackbox",false,null,"wi")==ru,"reserve excludes current");
         Result officialController=result("official-controller",stats(Endpoint.Probe.ROOT,success(50)));
+        Result officialEcast=result("official-ecast",stats(Endpoint.Probe.ECAST,api(25),api(30)));
+        Result officialBlobcast=result("official-blobcast",stats(Endpoint.Probe.BLOBCAST,api(35),api(40)));
         check(Ranker.controllerFor(Arrays.asList(wi,officialController),"official-ecast",true,null,null)==officialController,"official room stays official");
         check(Ranker.controllerFor(Arrays.asList(wi,officialController),"official-ecast",false,null,null)==null,"do not recommend incompatible language");
+        Ranker.Choice officialPair=Ranker.officialChoice(Arrays.asList(wi,officialController,officialEcast,officialBlobcast));
+        check(officialPair.backend==officialEcast && officialPair.controller==officialController && officialPair.apiVerified,"official ecast pair preferred");
+        Ranker.Choice officialNoCtrl=Ranker.officialChoice(Arrays.asList(wi,officialEcast));
+        check(officialNoCtrl.backend==null && officialNoCtrl.controller==null,"official never paired with Russian controller");
+        Ranker.Choice officialFallback=Ranker.officialChoice(Arrays.asList(officialController,officialBlobcast));
+        check(officialFallback.backend==officialBlobcast && officialFallback.controller==officialController,"official blobcast fallback");
         RecoveryPolicy recovery=new RecoveryPolicy();
         check(recovery.temporaryInitialError(100)==1000,"first retry delay");
         check(recovery.temporaryInitialError(101)==-1 && !recovery.takeRetry(1099) && recovery.takeRetry(1100),"retry coalesced and scheduled");

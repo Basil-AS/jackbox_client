@@ -301,13 +301,25 @@ public final class MainActivity extends Activity {
     }
     private void renderSummary() {
         Ranker.Choice choice=Ranker.choose(app.results);
+        Ranker.Choice official=Ranker.officialChoice(app.results);
         LinearLayout c=card(summary);
         c.addView(label("Рекомендация",14,muted,true));
         gap(c,6);
         if (choice.backend==null) {
             c.addView(label("Нет стабильного альтернативного сервера",20,text,true));
             gap(c,6);
-            c.addView(label("Проверьте сеть или повторите расширенный тест. Официальные адреса показаны отдельно.",14,muted,false));
+            if (official.backend!=null && official.controller!=null) {
+                c.addView(label("Официальная связка доступна",14,good,true));
+                c.addView(label(official.backend.endpoint.name+" + "+official.controller.endpoint.host,16,text,true));
+                c.addView(label(official.apiVerified?"API ответил стабильно · стандартные настройки Steam":"Только HTTPS · API комнаты не подтверждён",
+                        13,official.apiVerified?good:warn,false));
+                gap(c,10);
+                Button playOfficial=button("Играть на jackbox.tv",true);
+                playOfficial.setOnClickListener(v->launch(official.controller.endpoint,official.backend.endpoint));
+                c.addView(playOfficial,new LinearLayout.LayoutParams(-1,dp(46)));
+            } else {
+                c.addView(label("Проверьте сеть или повторите расширенный тест. Официальные адреса показаны отдельно.",14,muted,false));
+            }
         } else {
             c.addView(label("Сервер для запуска на компьютере",13,muted,true));
             c.addView(label(choice.backend.endpoint.name,24,text,true));
@@ -337,6 +349,17 @@ public final class MainActivity extends Activity {
                     c.addView(label("What If? → Пользовательский сервер: при необходимости укажите адрес сервера вручную. Мы не меняем настройку сайта автоматически.",13,muted,false));
                     Button host=button("Скопировать адрес сервера",false);host.setOnClickListener(v->copy(choice.backend.endpoint.host));c.addView(host);
                 }
+            }
+            if (official.backend!=null && official.controller!=null) {
+                gap(c,10);
+                View divider=new View(this); divider.setBackgroundColor(line);
+                c.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+                gap(c,8);
+                c.addView(label("Официальная связка тоже доступна: "+official.backend.endpoint.host+" + "+official.controller.endpoint.host,13,muted,false));
+                gap(c,6);
+                Button openOfficial=button("Открыть jackbox.tv в клиенте",false);
+                openOfficial.setOnClickListener(v->launch(official.controller.endpoint,official.backend.endpoint));
+                c.addView(openOfficial,new LinearLayout.LayoutParams(-1,dp(44)));
             }
         }
         gap(c,7);
@@ -397,9 +420,13 @@ public final class MainActivity extends Activity {
     private String report() {
         StringBuilder b=new StringBuilder("Jackbox Client — результаты\n");
         Ranker.Choice choice=Ranker.choose(app.results);
+        Ranker.Choice official=Ranker.officialChoice(app.results);
         if (app.fresh() && choice.backend!=null) b.append("Рекомендация: ").append(choice.backend.endpoint.host)
                 .append(choice.controller==null?"":" + "+choice.controller.endpoint.host)
                 .append(choice.apiVerified?" (API отвечает)":" (только HTTPS)").append("\n");
+        if (app.fresh() && official.backend!=null && official.controller!=null) b.append("Официальная связка: ")
+                .append(official.backend.endpoint.host).append(" + ").append(official.controller.endpoint.host)
+                .append(official.apiVerified?" (API отвечает)":" (только HTTPS)").append("\n");
         for(Result r:app.results) {
             b.append("\n").append(r.endpoint.host).append("\n");
             for(Endpoint.Probe p:r.endpoint.probes) {

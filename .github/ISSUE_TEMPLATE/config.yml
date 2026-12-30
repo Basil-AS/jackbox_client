@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Сообщить об уязвимости (Security Policy)
+    url: https://github.com/Basil-AS/jackbox_client/blob/master/SECURITY.md
+    about: Не публикуйте эксплойты и секреты в открытых Issues — используйте SECURITY.md и Security Advisories.
