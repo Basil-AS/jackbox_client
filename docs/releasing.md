@@ -33,3 +33,9 @@ bash scripts/setup-signing.sh
 Проверка SHA-256 на macOS: `shasum -a 256 -c SHA256SUMS.txt`; на Linux: `sha256sum -c SHA256SUMS.txt`; на Windows: `Get-FileHash -Algorithm SHA256 <имя-файла>`. Сравните сертификат с предыдущим доверенным выпуском. Настольные исполняемые файлы не подписаны Authenticode/Developer ID и не нотарифицированы Apple. Проверяйте происхождение и суммы; при ограничениях политики используйте архив исходников.
 
 Для новой версии обновите `version.properties` (включая монотонный versionCode) и `CHANGELOG.md`. Существующие релизы не перезаписываются. JDK 17, Android SDK 36, Build Tools 36.0.0, Python 3.12. CI не обращается к игровым комнатам.
+
+
+## Аттестация сборок GitHub
+
+Для файлов стабильного выпуска создаётся криптографически подписанная аттестация происхождения. Независимая проверка: `gh attestation verify ASSET --repo Basil-AS/jackbox_client`.
+Аттестация подтверждает происхождение из GitHub Actions, но не заменяет Windows Authenticode или нотарификацию Apple Developer ID. Android APK отдельно подписывается постоянным ключом приложения.
