@@ -56,7 +56,8 @@ public final class PlayActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean started,active,loadFailed,rendererDead,networkLost,pipRequested;
     private int beforePipToolbar=View.VISIBLE,beforePipStatus=View.GONE;
-    private Runnable retryTask,reminderTask;
+    private Runnable retryTask,reminderTask,formTask;
+    private long formGeneration;
     private long monitorGeneration;
     Endpoint controller(){return controller;}
     boolean isCurrent(WebView view){return view!=null&&web==view&&!isFinishing()&&!isDestroyed();}
@@ -139,9 +140,9 @@ public final class PlayActivity extends Activity {
             chrome=new ControllerChromeClient(this);
             web.setWebViewClient(new ControllerWebViewClient(this));web.setWebChromeClient(chrome);
             web.setOnTouchListener((v,event)->{if(event.getAction()==MotionEvent.ACTION_DOWN){
-                recovery.interaction();joinPending=false;prefillPending=false;cancelInitialRetry();
+                recovery.interaction();joinPending=false;prefillPending=false;cancelForm();cancelInitialRetry();
             }return false;});
-            web.setOnKeyListener((v,key,event)->{recovery.interaction();joinPending=false;prefillPending=false;cancelInitialRetry();return false;});
+            web.setOnKeyListener((v,key,event)->{recovery.interaction();joinPending=false;prefillPending=false;cancelForm();cancelInitialRetry();return false;});
             frame.addView(web,new FrameLayout.LayoutParams(-1,-1));
             installGameMenu();applyFullscreen();
             message("Загружаем "+controller.host+"…",false);
@@ -161,7 +162,7 @@ public final class PlayActivity extends Activity {
         damaged.destroy();rendererDead=true;loadFailed=true;recovery.terminalError();
         message("Процесс WebView завершён. Нужен повторный вход.",true);
     }
-    void pageStarted(){if(chrome!=null)chrome.cancelRequests();}
+    void pageStarted(){cancelForm();if(chrome!=null)chrome.cancelRequests();}
     void documentVisible(){recovery.documentVisible();cancelInitialRetry();}
     void pageFinished(){
         if(!loadFailed && !rendererDead){recovery.documentVisible();cancelInitialRetry();
@@ -176,20 +177,38 @@ public final class PlayActivity extends Activity {
         String nick=getIntent().getStringExtra(NICKNAME);
         return RoomInput.code(getIntent().getStringExtra(ROOM_CODE))!=null&&nick!=null&&!nick.trim().isEmpty();
     }
+    private void cancelForm(){
+        ++formGeneration;
+        if(formTask!=null)handler.removeCallbacks(formTask);
+        formTask=null;
+    }
     private void fillPrepared(boolean submit){
-        if(!active||web==null||rendererDead||loadFailed||!ControllerPolicy.trusted(controller,web.getUrl()))return;
+        cancelForm();
+        if(!active||web==null||rendererDead||loadFailed||networkLost||!ControllerPolicy.trusted(controller,web.getUrl()))return;
         String script=JoinForm.script(controller,getIntent().getStringExtra(ROOM_CODE),getIntent().getStringExtra(NICKNAME),submit);
         if(script==null)return;
-        WebView target=web;
+        long generation=formGeneration;
+        attemptForm(web,script,generation,SystemClock.elapsedRealtime()+15000);
+    }
+    private void attemptForm(WebView target,String script,long generation,long deadline){
+        if(generation!=formGeneration||!isCurrent(target)||!active||networkLost||rendererDead||loadFailed||
+                !ControllerPolicy.trusted(controller,target.getUrl()))return;
         target.evaluateJavascript(script,value->{
-            if(!isCurrent(target))return;
-            if("\"submitted\"".equals(value))Toast.makeText(this,"Запрос входа отправлен",Toast.LENGTH_SHORT).show();
-            else if("\"filled\"".equals(value))Toast.makeText(this,"Код и ник заполнены. Подтвердите вход.",Toast.LENGTH_LONG).show();
-            else Toast.makeText(this,"Форма не распознана. Код и ник можно скопировать в меню.",Toast.LENGTH_LONG).show();
+            if(generation!=formGeneration||!isCurrent(target)||!active)return;
+            if("\"submitted\"".equals(value)){
+                Toast.makeText(this,"Запрос входа отправлен · ждём ответ игры",Toast.LENGTH_SHORT).show();
+            }else if("\"filled\"".equals(value)){
+                Toast.makeText(this,"Код и ник заполнены. Подтвердите вход.",Toast.LENGTH_LONG).show();
+            }else if("\"waiting\"".equals(value)&&SystemClock.elapsedRealtime()<deadline){
+                formTask=()->{formTask=null;attemptForm(target,script,generation,deadline);};
+                handler.postDelayed(formTask,350);
+            }else{
+                Toast.makeText(this,"Форма не распознана. Можно повторить заполнение из меню.",Toast.LENGTH_LONG).show();
+            }
         });
     }
     void pageError(boolean temporary,String description){
-        if(rendererDead)return;loadFailed=true;
+        if(rendererDead)return;cancelForm();loadFailed=true;
         if(!temporary){recovery.terminalError();cancelInitialRetry();}
         message(description,true);
         if(temporary && !networkLost && active && recovery.canAutoRetry()){
@@ -357,7 +376,7 @@ public final class PlayActivity extends Activity {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){confirmExit();}
     private void cancelInitialRetry(){recovery.cancelRetry();if(retryTask!=null)handler.removeCallbacks(retryTask);retryTask=null;}
-    private void cancelTimers(){cancelInitialRetry();if(reminderTask!=null)handler.removeCallbacks(reminderTask);reminderTask=null;}
+    private void cancelTimers(){cancelForm();cancelInitialRetry();if(reminderTask!=null)handler.removeCallbacks(reminderTask);reminderTask=null;}
     private void message(String value,boolean showRetry){status.setText(value);if(!isInPictureInPictureMode())statusBar.setVisibility(View.VISIBLE);retry.setVisibility(showRetry?View.VISIBLE:View.GONE);reserve.setVisibility(showRetry?View.VISIBLE:View.GONE);}
     private void hideMessage(){statusBar.setVisibility(View.GONE);}
     private void observeNetwork(){
@@ -395,10 +414,10 @@ public final class PlayActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();active=true;
         if(getSharedPreferences("play_settings",MODE_PRIVATE).getBoolean("keep_screen",true)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(web!=null)web.onResume();
+        if(web!=null){web.onResume();if(prefillPending&&recovery.exposed()&&!loadFailed){boolean submit=joinPending;prefillPending=false;joinPending=false;fillPrepared(submit);}}
         if(loadFailed && !networkLost && !rendererDead)message("Если страница не восстановилась, откройте контроллер заново.",true);
     }
-    @Override protected void onPause(){active=false;joinPending=false;prefillPending=false;cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null && !pipRequested && !isInPictureInPictureMode())web.onPause();super.onPause();}
+    @Override protected void onPause(){active=false;joinPending=false;prefillPending=false;cancelForm();cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null && !pipRequested && !isInPictureInPictureMode())web.onPause();super.onPause();}
     @Override protected void onStop(){
         if(chrome!=null)chrome.onBackground();
         if(web!=null)web.onPause();pipRequested=false;

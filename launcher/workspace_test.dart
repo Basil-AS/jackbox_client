@@ -60,6 +60,7 @@ void main() {
         runner: (args) async {
           calls.add(args);
           if (args.first == 'packs') return ProcessResult(1, 0, '[]', '');
+          if (args.first == 'steam-status') return ProcessResult(1, 0, '{"total":0,"configured":0,"games":[]}', '');
           expect(args.first, 'test');
           return ProcessResult(
             1,

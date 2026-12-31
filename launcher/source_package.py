@@ -17,7 +17,7 @@ with zipfile.ZipFile(out/f"jackbox-launcher-{version}-source.zip","w",zipfile.ZI
             if path.is_file() and not path.is_symlink():z.write(path,"upstream/"+name)
     for path in (up/"jackbox_patcher/lib/jackbox_client").glob("*.dart"):
         z.write(path,"upstream/"+str(path.relative_to(up)).replace("\\","/"))
-    for name in ("LICENSE","version.properties","desktop/jackboxctl.py","desktop/mod_manager.py","desktop/updater.py","docs/mods.md",".github/workflows/ci.yml"):
+    for name in ("LICENSE","version.properties","desktop/jackboxctl.py","desktop/mod_manager.py","desktop/native_servers.py","desktop/updater.py","docs/mods.md",".github/workflows/ci.yml"):
         z.write(root/name,"integration/"+name)
     test = up/"jackbox_patcher/test/jackbox_client_workspace_test.dart"
     if test.is_file(): z.write(test,"upstream/"+str(test.relative_to(up)).replace("\\","/"))

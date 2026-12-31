@@ -30,7 +30,7 @@ class _ModToolsState extends State<ModTools> {
     (item['installations'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
   bool get canInstall => managed && target != null && source != null && installed?['status'] == 'not_managed';
   bool get canRestore => managed && target != null && installed?['mod'] == modId &&
-      ['installed','pending'].contains(installed?['status']);
+      ['installed','pending','disabled'].contains(installed?['status']);
 
   Future<dynamic> call(List<String> args) async {
     if(widget.runner!=null)return widget.runner!(args);
@@ -92,7 +92,9 @@ class _ModToolsState extends State<ModTools> {
       if(!mounted)return;
       setState((){
         installed=state;
+        target=state['target'] as String? ?? target;
         message=switch(state['status']){
+          'disabled'=>'Исходные файлы активны. Мод сохранён локально и готов к включению.',
           'installed'=>state['mod']==modId?'Модификация установлена. Резервная копия сохранена.':'В этой папке установлен другой управляемый мод.',
           'pending'=>'Операция прервана. Воспользуйтесь восстановлением.',
           'changed'=>'Файлы изменились извне. Автоматический откат заблокирован.',
@@ -105,7 +107,7 @@ class _ModToolsState extends State<ModTools> {
   }
   Future<void> chooseTarget() async {
     try{
-      final path=await FilePicker.platform.getDirectoryPath(dialogTitle:'Папка games/${mod!['game']}');
+      final path=await FilePicker.platform.getDirectoryPath(dialogTitle:'Пак, .app или games/${mod!['game']}');
       if(!mounted||path==null)return;
       setState((){target=path;source=null;plan=null;installed=null;});await refresh();
     }catch(e){if(mounted)setState(()=>message='Не удалось выбрать папку: $e');}
@@ -124,6 +126,19 @@ class _ModToolsState extends State<ModTools> {
       final data=Map<String,dynamic>.from(await call(['plan',...args,'--source',source!]) as Map);
       if(mounted)setState((){plan=data;message='Предпросмотр готов. Файлы игры не изменены.';});
     }catch(e){if(mounted)setState(()=>message='Проверка не пройдена: $e');}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> toggleMod(bool enable) async {
+    if(target==null || installed?['mod']!=modId)return;
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>ContentDialog(
+      title:Text(enable?'Включить мод?':'Вернуть предыдущую версию?'),
+      content:const Text('Закройте игру. Файлы будут проверены по хешам; мод и исходная версия сохраняются локально.'),
+      actions:[Button(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Переключить'))]));
+    if(yes!=true||!mounted)return;
+    setState(()=>busy=true);
+    try{await call([enable?'enable':'disable',...args]);await refresh();}
+    catch(e){if(mounted)setState(()=>message='Не удалось переключить: $e');}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> change(bool restore) async {
@@ -252,7 +267,11 @@ class _ModToolsState extends State<ModTools> {
             Button(onPressed:busy||!canInstall?null:preview,child:const Text('Предпросмотр')),
             FilledButton(onPressed:busy||!canInstall||plan==null?null:()=>change(false),child:const Text('Установить')),
           ],
-          if(canRestore)FilledButton(onPressed:busy?null:()=>change(true),child:const Text('Восстановить исходные файлы')),
+          if(installed?['mod']==modId && installed?['status']=='installed')
+            FilledButton(onPressed:busy?null:()=>toggleMod(false),child:const Text('Отключить мод')),
+          if(installed?['mod']==modId && installed?['status']=='disabled')
+            FilledButton(onPressed:busy?null:()=>toggleMod(true),child:const Text('Включить мод')),
+          if(canRestore)Button(onPressed:busy?null:()=>change(true),child:const Text('Восстановить исходные файлы')),
         ])),
       ])),
       actions:[Button(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Закрыть'))],

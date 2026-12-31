@@ -621,11 +621,15 @@ def installed():
                 app = value(parse(read_vdf(manifest)), "AppState")
                 name = value(app, "name")
                 match = re.fullmatch(r"The Jackbox Party Pack(?: ([0-9]+))?", name or "")
+                appid = value(app, "appid")
+                if not appid or not appid.isdigit():
+                    continue
                 if match:
-                    n = int(match.group(1) or "1")
-                    appid = value(app, "appid")
-                    if appid and appid.isdigit():
-                        games[n] = (appid, name)
+                    games[int(match.group(1) or "1")] = (appid, name)
+                elif name in ("The Jackbox Party Starter", "The Jackbox Naughty Pack", "The Jackbox Survey Scramble",
+                              "Jackbox Survey Scramble", "Drawful 2", "Quiplash", "Quiplash 2 InterLASHional"):
+                    # Non-numbered titles use a stable, noncolliding selector.
+                    games[-int(appid)] = (appid, name)
             except (OSError, ValueError, TypeError):
                 continue
     return games
@@ -676,6 +680,44 @@ def desired_options(mode, old):
     if mode == "official":
         return base
     return (base + " -jbg.config serverUrl=" + BACKENDS[mode]).strip()
+
+
+def steam_status(mode, account=None):
+    """Read actual launch options, without changing Steam or exposing other flags."""
+    games = installed()
+    if not games:
+        return {"mode": mode, "total": 0, "configured": 0, "games": []}
+    account, path = config_for(account)
+    root = parse(read_vdf(path))
+    state_path = STATE / f"steam-{account}.json"
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    rows = []
+    for number, (appid, name) in sorted(games.items()):
+        node = get_node(root, APPS_PATH + (appid,))
+        current = value(node, "LaunchOptions") if node else None
+        current = current or ""
+        matches = list(SERVER_OPT.finditer(current))
+        servers = [re.split("serverUrl=",m.group(),maxsplit=1,flags=re.I)[-1].strip('"') for m in matches]
+        wrapper = "%command%" in current.lower()
+        record = state.get(appid)
+        managed = record is not None and (current == (record["applied"] or ""))
+        drift = record is not None and not managed
+        ambiguous = len(servers)>1 or "serverurl=" in SERVER_OPT.sub("",current).lower()
+        if ambiguous:
+            actual = "Неоднозначно"
+        elif wrapper:
+            actual = "Автоматически" if managed and "_wrap" in current else "Сторонний wrapper"
+        elif servers:
+            actual = servers[0]
+        else:
+            actual = "Без переопределения"
+        configured = not drift and not ambiguous and (
+            (mode=="auto" and wrapper and managed and "_wrap" in current) or
+            (mode=="official" and not wrapper and not servers) or
+            (mode in BACKENDS and mode!="official" and not wrapper and servers==[BACKENDS[mode]])
+        )
+        rows.append(dict(number=number,name=name,actual=actual,configured=configured,managed=managed,changed=drift))
+    return dict(mode=mode,total=len(rows),configured=sum(r["configured"] for r in rows),games=rows)
 
 
 def timestamp():
@@ -886,6 +928,8 @@ def manage_mods(args):
         return mods.install(args.mod_id,selected,args.source,STATE,args.plan)
     if args.action=="status":
         return mods.status(args.mod_id,selected,STATE)
+    if args.action in ("enable","disable"):
+        return mods.toggle(args.mod_id,selected,STATE,args.action=="enable")
     if args.action=="restore":
         return mods.restore(args.mod_id,selected,STATE)
     raise ValueError("Неизвестная операция")
@@ -948,11 +992,19 @@ def main():
     r.add_argument("--timeout", type=float, default=3)
     r.add_argument("--controller", choices=["WI","RU","The Box","TrGu","Official"], help="Check only this controller origin")
     sub.add_parser("packs",help="Installed Steam Party Packs as JSON")
+    ss = sub.add_parser("steam-status",help="Read actual Steam launch options")
+    ss.add_argument("mode", choices=["klucva","rujackbox","klucva-port","official","auto"])
+    ss.add_argument("--account")
+    ns = sub.add_parser("native", help="Native game server configuration (selected folder or .app)")
+    ns.add_argument("action", choices=["status","plan","apply","plan-restore","restore"])
+    ns.add_argument("--target",required=True)
+    ns.add_argument("--mode",choices=list(BACKENDS),default="official")
+    ns.add_argument("--plan")
     mod = sub.add_parser("mods", help="Local reversible game modifications")
     actions=mod.add_subparsers(dest="action",required=True)
     actions.add_parser("catalog",help="Catalog, Steam targets and managed installations")
     actions.add_parser("inventory",help="Local installation journals, including manually selected folders")
-    for action in ("plan","install","status","restore"):
+    for action in ("plan","install","status","restore","enable","disable"):
         m=actions.add_parser(action)
         m.add_argument("mod_id")
         m.add_argument("--target",required=True,help="Existing games/<game> directory")
@@ -982,8 +1034,16 @@ def main():
         apply(None, args, restore=True)
     elif args.cmd == "room":
         room_test(args.code, args.backend, args.timeout,args.controller)
+    elif args.cmd == "steam-status":
+        print(json.dumps(steam_status(args.mode,args.account),ensure_ascii=False))
     elif args.cmd == "packs":
         print(json.dumps([{"number":n,"name":v[1]} for n,v in sorted(installed().items())],ensure_ascii=False))
+    elif args.cmd == "native":
+        import native_servers as native
+        result = native.status(args.target,STATE,args.mode) if args.action=="status" else native.operation(
+            args.target,STATE,args.mode,restore=args.action in ("plan-restore","restore"),
+            preview=args.action in ("plan","plan-restore"),expected=args.plan)
+        print(json.dumps(result,ensure_ascii=False))
     elif args.cmd == "mods":
         print(json.dumps(manage_mods(args),ensure_ascii=False,allow_nan=False))
     elif args.cmd == "update":

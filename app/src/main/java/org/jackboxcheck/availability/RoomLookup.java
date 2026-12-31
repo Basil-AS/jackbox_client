@@ -12,10 +12,29 @@ import java.nio.charset.StandardCharsets;
 final class RoomLookup {
     static final class Result {
         final boolean confirmed;
-        final String message;
-        Result(boolean confirmed,String message){this.confirmed=confirmed;this.message=message;}
+        final String message,game;
+        Result(boolean confirmed,String message,String game){this.confirmed=confirmed;this.message=message;this.game=game;}
     }
-    private static Result fail(String message){return new Result(false,message);}
+    private static Result fail(String message){return new Result(false,message,"");}
+    static String gameName(JSONObject json) {
+        String tag=json.optString("appTag",json.optString("gameName","")).trim();
+        if(!tag.matches("[a-zA-Z0-9_ .-]{1,60}"))return "";
+        switch(tag.toLowerCase(java.util.Locale.ROOT)){
+            case "triviamurderparty":
+            case "triviadeath": return "Смертельная вечеринка";
+            case "triviamurderparty2":
+            case "trivia_murder_party_2":
+            case "triviadeath2": return "Смертельная вечеринка 2";
+            case "jokeboat": return "Корабль шуток";
+            case "quiplash": return "Смехлыст";
+            case "quiplash2": return "Смехлыст 2";
+            case "quiplash3": return "Смехлыст 3";
+            case "drawful": return "Рисовач";
+            case "drawful_2":
+            case "drawful2": return "Рисовач 2";
+            default: return tag;
+        }
+    }
     static Result check(Endpoint backend,Endpoint controller,String raw) {
         String code=RoomInput.code(raw);
         if(code==null||backend==null||backend.kind!=Endpoint.Kind.BACKEND||!ControllerPolicy.playable(controller))
@@ -42,12 +61,14 @@ final class RoomLookup {
                 }
                 JSONObject json=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
                 JSONObject wrapped=json.optJSONObject("body");if(wrapped!=null)json=wrapped;
+                String game=gameName(json);
                 boolean match=code.equals(RoomInput.code(json.optString("code","")));
                 String cors=connection.getHeaderField("Access-Control-Allow-Origin");
                 boolean allowed=origin.equals(cors)||"*".equals(cors);
                 return new Result(match&&allowed,(match?"API вернул тот же код комнаты.":"API не подтвердил код комнаты.")
                         +" CORS: "+(origin.equals(cors)||"*".equals(cors)?"разрешён":"не подтверждён")
-                        +". Это не проверка игрового подключения.");
+                        +(match&&!game.isEmpty()?" · Игра: "+game:"")
+                        +". Это не проверка игрового подключения.",match?game:"");
             }
         }catch(Exception e){return fail("Не удалось подтвердить комнату: сеть, TLS или формат ответа.");}
         finally{if(connection!=null)connection.disconnect();}
