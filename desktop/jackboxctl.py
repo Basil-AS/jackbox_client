@@ -20,6 +20,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import zipfile
 from dataclasses import dataclass
 
 def release_version():
@@ -643,6 +644,65 @@ def report_json(rows):
                       **{key: clean(value) for key, value in v.items()}}
                      for k, v in rows.items()]}
 
+def mod_targets(item):
+    """Discover only known Steam manifest IDs; non-Steam installs use folder picker."""
+    if not item["managed"]:
+        return []
+    roots=[STEAM/"steamapps"]
+    libraries=roots[0]/"libraryfolders.vdf"
+    if libraries.exists():
+        try:
+            node=value(parse(read_vdf(libraries)),"libraryfolders")
+            if isinstance(node,Node):
+                for e in node.entries:
+                    if isinstance(e.value,Node):
+                        path=value(e.value,"path")
+                        if path: roots.append(Path(path)/"steamapps")
+        except (OSError,ValueError,TypeError):
+            pass
+    results=[]
+    for root in dict.fromkeys(roots):
+        manifest=root/("appmanifest_"+item["appid"]+".acf")
+        try:
+            app=value(parse(read_vdf(manifest)),"AppState")
+            name=value(app,"installdir")
+            if not name or Path(name).name!=name or any(c in name for c in "/\\:") or name in (".","..") or value(app,"appid")!=item["appid"]:
+                continue
+            folder=root/"common"/name
+            resources=[folder,folder/"Contents"/"Resources"]
+            resources.extend(p/"Contents"/"Resources" for p in folder.glob("*.app") if p.is_dir())
+            for resource in resources:
+                games=resource/"games"
+                if not games.is_dir(): continue
+                for target in games.iterdir():
+                    if target.is_dir() and target.name.casefold()==item["game"].casefold():
+                        results.append(str(target.resolve()))
+        except (OSError,ValueError,TypeError,AttributeError):
+            continue
+    return list(dict.fromkeys(results))
+
+
+def manage_mods(args):
+    import mod_manager as mods
+    if args.action=="catalog":
+        return [dict(item,targets=mod_targets(item)) for item in mods.CATALOG]
+    item=mods.entry(args.mod_id)
+    selected=mods.check_target(item,args.target)
+    for other in mods.CATALOG:
+        if other["managed"] and other["appid"]!=item["appid"] and other["game"].casefold()==item["game"].casefold():
+            if str(selected) in mod_targets(other):
+                raise ValueError("Выбран каталог другой Steam-редакции; проверьте Pack 6 / Party Starter.")
+    if args.action=="plan":
+        return mods.preview(args.mod_id,selected,args.source,STATE)
+    if args.action=="install":
+        return mods.install(args.mod_id,selected,args.source,STATE,args.plan)
+    if args.action=="status":
+        return mods.status(args.mod_id,selected,STATE)
+    if args.action=="restore":
+        return mods.restore(args.mod_id,selected,STATE)
+    raise ValueError("Неизвестная операция")
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_wrap":
         wrap(sys.argv[2:])
@@ -664,6 +724,17 @@ def main():
     r.add_argument("code")
     r.add_argument("--backend", choices=list(BACKENDS), required=True)
     r.add_argument("--timeout", type=float, default=3)
+    mod = sub.add_parser("mods", help="Local reversible game modifications")
+    actions=mod.add_subparsers(dest="action",required=True)
+    actions.add_parser("catalog",help="Catalog and installed Steam targets")
+    for action in ("plan","install","status","restore"):
+        m=actions.add_parser(action)
+        m.add_argument("mod_id")
+        m.add_argument("--target",required=True,help="Existing games/<game> directory")
+        if action in ("plan","install"):
+            m.add_argument("--source",required=True,help="Local ZIP or extracted game folder")
+        if action=="install":
+            m.add_argument("--plan",required=True,help="Exact preview fingerprint; close the game before installing")
     args = p.parse_args()
     if getattr(args, "timeout", 3) < 1 or getattr(args, "timeout", 3) > 10:
         p.error("--timeout must be 1–10 seconds")
@@ -679,6 +750,8 @@ def main():
         apply(None, args, restore=True)
     elif args.cmd == "room":
         room_test(args.code, args.backend, args.timeout)
+    elif args.cmd == "mods":
+        print(json.dumps(manage_mods(args),ensure_ascii=False,allow_nan=False))
 
 
 if __name__ == "__main__":
@@ -687,6 +760,6 @@ if __name__ == "__main__":
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     try:
         main()
-    except (ValueError, RuntimeError, OSError, KeyError) as e:
+    except (ValueError, RuntimeError, OSError, KeyError, zipfile.BadZipFile) as e:
         print("JackboxCTL:", e, file=sys.stderr)
         sys.exit(1)

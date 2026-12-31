@@ -43,6 +43,7 @@ jobs:
           executable=build-binary/jackboxctl
           if [[ "$RUNNER_OS" == 'Windows' ]]; then executable+='.exe'; fi
           "$executable" --help
+          "$executable" mods catalog | python -X utf8 -c "import json,sys; assert len(json.load(sys.stdin)) >= 7"
           test "$("$executable" --version | tr -d '\r')" = "$(sed -n 's/^versionName=//p' version.properties)"
       - run: python scripts/package-desktop.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -271,7 +272,7 @@ jobs:
           for platform in windows-x64 macos-arm64 macos-x64 source; do
             test -s "dist/jackbox-launcher-$VERSION-$platform.zip"
           done
-          zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
+          zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/mod_manager.py docs/mods.md desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
           cd dist
           sha256sum *.apk *.zip ANDROID-CERTIFICATE.txt > SHA256SUMS.txt
       - name: Sign release provenance on GitHub

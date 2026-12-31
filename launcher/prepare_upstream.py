@@ -35,6 +35,7 @@ assert all(re.sub(r"(_ms|_starter|_standalone)+$","",key) in local for key in id
 overlay=lib/"jackbox_client"
 overlay.mkdir(exist_ok=True)
 shutil.copy2(here/"server_tools.dart",overlay)
+shutil.copy2(here/"mod_tools.dart",overlay)
 lines=["// SPDX-License-Identifier: GPL-3.0-only",
        "class RussianCatalog {",
        "static const entries = <String,List<String>>{"]
@@ -47,12 +48,18 @@ lines += ["};",
           "}"]
 (overlay/"russian_catalog.dart").write_text("\n".join(lines)+"\n",encoding="utf-8")
 prepend("pages/main_container.dart","import 'package:jackbox_patcher/jackbox_client/server_tools.dart';")
+prepend("pages/main_container.dart","import 'package:jackbox_patcher/jackbox_client/mod_tools.dart';")
 replace("pages/main_container.dart",'TranslationsHelper().changeLocale(Locale("en"));','TranslationsHelper().changeLocale(const Locale("ru"));')
 replace("pages/main_container.dart","locale: const Locale('en'),","locale: const Locale('ru'),")
 replace("pages/main_container.dart",'        if (FlavorConfig.instance.name == "BETA")','''        if (!_loaded && !DeviceService.isWeb())
           Positioned(top: 18, right: 18, child: FilledButton(
             onPressed: () => showDialog(context: context, builder: (_) => const ServerTools()),
             child: const Text('Серверы и контроллеры'),
+          )),
+        if (!_loaded && !DeviceService.isWeb())
+          Positioned(top: 18, left: 18, child: FilledButton(
+            onPressed: () => showDialog(context: context, dismissWithEsc: false, builder: (_) => const ModTools()),
+            child: const Text('Модификации'),
           )),
         if (FlavorConfig.instance.name == "BETA")''')
 needle="              const SizedBox(height: 30),\n              !DeviceService.isWeb()"
@@ -61,6 +68,12 @@ replace("pages/main_container.dart",needle,'''              const SizedBox(heigh
                 FilledButton(
                   onPressed: () => showDialog(context: context, builder: (_) => const ServerTools()),
                   child: const SizedBox(width: 300, child: Center(child: Text('Серверы и контроллеры'))),
+                ),
+              const SizedBox(height: 10),
+              if (!DeviceService.isWeb())
+                FilledButton(
+                  onPressed: () => showDialog(context: context, dismissWithEsc: false, builder: (_) => const ModTools()),
+                  child: const SizedBox(width: 300, child: Center(child: Text('Модификации'))),
                 ),
               const SizedBox(height: 30),
               !DeviceService.isWeb()''')
