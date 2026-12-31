@@ -27,6 +27,7 @@ bash scripts/setup-signing.sh
 - `jackbox-check-VERSION.apk` для Android 8+ с постоянным applicationId и проверенной подписью.
 - `jackbox-desktop-VERSION-windows-x64.zip`, `-macos-arm64.zip`, `-macos-x64.zip`, `-linux-x64.zip`: CLI с Python внутри; системный curl 7.70+ остаётся необходимым.
 - `jackbox-desktop-VERSION-source.zip`: переносимые Python-скрипты и пусковые файлы.
+- `jackbox-launcher-VERSION-windows-x64.zip`, `-macos-arm64.zip`, `-macos-x64.zip` и `-source.zip`: GUI на основе GPL-3.0 Jackbox Utility, включая соответствующие исходники.
 - `SHA256SUMS.txt`, `ANDROID-CERTIFICATE.txt`: контрольные суммы и SHA-256 сертификата Android.
 
 Проверка SHA-256 на macOS: `shasum -a 256 -c SHA256SUMS.txt`; на Linux: `sha256sum -c SHA256SUMS.txt`; на Windows: `Get-FileHash -Algorithm SHA256 <имя-файла>`. Сравните сертификат с предыдущим доверенным выпуском. Настольные исполняемые файлы не подписаны Authenticode/Developer ID и не нотарифицированы Apple. Проверяйте происхождение и суммы; при ограничениях политики используйте архив исходников.

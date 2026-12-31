@@ -2,10 +2,11 @@
 # Run locally as the repository owner; never commit the files this creates.
 set -euo pipefail
 umask 077
-repo="${1:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+repo="${1:-}"
 keydir="${2:-$HOME/.config/jackbox-client/signing}"
 for cmd in gh keytool openssl base64; do command -v "$cmd" >/dev/null || { echo "Install $cmd first." >&2; exit 1; }; done
 gh auth status --hostname github.com >/dev/null
+if [[ -z "$repo" ]]; then repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"; fi
 # A fresh key is safe only when no stable signing key already exists.
 existing="$(gh secret list --repo "$repo" --json name --jq '.[].name')"
 if grep -Eq '^ANDROID_(KEYSTORE_B64|STORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)$' <<<"$existing"; then

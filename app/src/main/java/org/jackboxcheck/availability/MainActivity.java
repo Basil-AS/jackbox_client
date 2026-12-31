@@ -342,7 +342,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Отмена",null).setPositiveButton("Проверить",(d,w)->{
                 button.setEnabled(false);button.setText("Проверяем…");
                 new Thread(()->{
-                    String message=RoomLookup.check(backend,controller,code);
+                    String message=RoomLookup.check(backend,controller,code).message;
                     runOnUiThread(()->{
                         if(isFinishing()||isDestroyed())return;
                         button.setEnabled(true);button.setText("Проверить мою комнату");
@@ -393,14 +393,36 @@ public final class MainActivity extends Activity {
                 .setMessage(controller.host+" / "+backend.host+". Проверьте, где организатор создал комнату.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть вручную",(d,w)->launchUnchecked(controller,backend)).show();return;
         }
+        String code=RoomInput.code(roomCode.getText().toString()),nick=nickname.getText().toString().trim();
+        if(code!=null&&!nick.isEmpty()&&backend!=null&&Compatibility.status(backend.id,controller)==Compatibility.Status.DECLARED){
+            new AlertDialog.Builder(this).setTitle("Войти в комнату "+code+"?")
+                .setMessage("Проверим код на "+backend.host+". На контроллере должен быть выбран этот же сервер. Если форма однозначно распознана, произведём один вход; иначе оставим ручной ввод.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Войти",(d,w)->{
+                    ProgressDialog progress=ProgressDialog.show(this,"Вход","Проверяем комнату…",true,false);
+                    new Thread(()->{
+                        RoomLookup.Result result=RoomLookup.check(backend,controller,code);
+                        runOnUiThread(()->{
+                            if(isFinishing()||isDestroyed()){progress.dismiss();return;}
+                            progress.dismiss();
+                            if(result.confirmed){launchPrepared(controller,backend,code,nick,true);}
+                            else new AlertDialog.Builder(this).setTitle("Комната не подтверждена")
+                                .setMessage(result.message).setNegativeButton("Отмена",null)
+                                .setPositiveButton("Открыть контроллер",(a,b)->launchPrepared(controller,backend,code,nick,false)).show();
+                        });
+                    },"join-room").start();
+                }).show();
+            return;
+        }
         launchUnchecked(controller,backend);
     }
     private void launchUnchecked(Endpoint controller,Endpoint backend){
+        launchPrepared(controller,backend,RoomInput.code(roomCode.getText().toString()),nickname.getText().toString().trim(),false);
+    }
+    private void launchPrepared(Endpoint controller,Endpoint backend,String code,String nick,boolean autoJoin){
         Intent intent=new Intent(this,PlayActivity.class).putExtra(PlayActivity.CONTROLLER,controller.id);
         if(backend!=null)intent.putExtra(PlayActivity.BACKEND,backend.id);
-        String code=RoomInput.code(roomCode.getText().toString());
         if(code!=null)intent.putExtra(PlayActivity.ROOM_CODE,code);
-        String nick=nickname.getText().toString().trim();
+        intent.putExtra(PlayActivity.AUTO_JOIN,autoJoin);
         if(!nick.isEmpty())intent.putExtra(PlayActivity.NICKNAME,nick);
         saveNickname();history.record(controller,backend,code,nick);
         startActivity(intent);

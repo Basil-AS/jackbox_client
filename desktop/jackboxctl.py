@@ -100,6 +100,18 @@ def atomic_write(path, data, mode=0o600):
             os.unlink(tmp)
 
 
+def external_env():
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            original = env.pop(name + "_ORIG", None)
+            if original is None:
+                env.pop(name, None)
+            else:
+                env[name] = original
+    return env
+
+
 def request(host, path, timeout, origin=None, follow=False):
     """Cold HTTPS GET, TLS verification on. Return timings and bounded JSON only."""
     with tempfile.TemporaryDirectory() as temp:
@@ -120,7 +132,7 @@ def request(host, path, timeout, origin=None, follow=False):
             args += ["--header", "Origin: " + origin]
         args += ["https://" + host + path]
         try:
-            cp = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout + 2)
+            cp = subprocess.run(args, env=external_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout + 2)
             data = json.loads(cp.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "error": str(e), "code": 0}
@@ -408,14 +420,14 @@ def read_vdf(path):
 
 def steam_closed():
     if WINDOWS:
-        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace")
+        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], env=external_env(), capture_output=True, text=True, errors="replace")
         if p.returncode != 0:
             raise RuntimeError("Не удалось проверить процессы Steam; закройте Steam и повторите.")
         if re.search(r'(?im)^"(?:steam|steamwebhelper)\.exe",', p.stdout):
             raise RuntimeError("Полностью закройте Steam (Steam → Exit), затем повторите.")
         return
     for name in ("steam_osx", "steam", "Steam", "steamwebhelper"):
-        p = subprocess.run(["pgrep", "-x", name], capture_output=True)
+        p = subprocess.run(["pgrep", "-x", name], env=external_env(), capture_output=True)
         if p.returncode == 0:
             raise RuntimeError("Полностью закройте Steam (Steam → Quit Steam), затем повторите.")
         if p.returncode != 1:
@@ -598,8 +610,8 @@ def wrap(argv):
         argv[0] = str(first/"Contents/MacOS"/executable)
     argv += ["-jbg.config", "serverUrl="+BACKENDS[mode]]
     if WINDOWS:
-        sys.exit(subprocess.call(argv))
-    os.execvp(argv[0], argv)
+        sys.exit(subprocess.call(argv, env=external_env()))
+    os.execvpe(argv[0], argv, external_env())
 
 
 def room_test(code, backend, timeout):
@@ -620,6 +632,17 @@ def room_test(code, backend, timeout):
     print("Это прямой API/CORS-тест; не подтверждает браузерный WebSocket или игровой ввод.")
 
 
+def report_json(rows):
+    backend, reason = select_backend(rows, require_api=True)
+    candidates = {"klucva": ["WI", "RU", "The Box", "TrGu"],
+                  "rujackbox": ["WI", "RU"], "klucva-port": []}.get(backend, [])
+    def clean(value):
+        return None if isinstance(value, float) and not math.isfinite(value) else value
+    return {"backend": backend, "reason": reason, "controllers": candidates,
+            "rows": [{"group": k[0], "name": k[1], "host": k[2], "path": k[3], "kind": k[4],
+                      **{key: clean(value) for key, value in v.items()}}
+                     for k, v in rows.items()]}
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_wrap":
         wrap(sys.argv[2:])
@@ -630,6 +653,7 @@ def main():
     s = sub.add_parser("test", help="Network probes")
     s.add_argument("--samples", type=int, choices=range(1,11), default=3)
     s.add_argument("--timeout", type=float, default=3)
+    s.add_argument("--json", action="store_true", help="Machine-readable diagnostics")
     s = sub.add_parser("set", help="Batch set Steam launch options")
     s.add_argument("mode", choices=["klucva", "rujackbox", "klucva-port", "official", "best", "auto"])
     for s in (s, sub.add_parser("restore", help="Restore only managed launch options")):
@@ -644,7 +668,11 @@ def main():
     if getattr(args, "timeout", 3) < 1 or getattr(args, "timeout", 3) > 10:
         p.error("--timeout must be 1–10 seconds")
     if args.cmd == "test":
-        show(scan(args.samples, args.timeout))
+        rows = scan(args.samples, args.timeout)
+        if args.json:
+            print(json.dumps(report_json(rows), ensure_ascii=False, allow_nan=False))
+        else:
+            show(rows)
     elif args.cmd == "set":
         apply(args.mode, args)
     elif args.cmd == "restore":
@@ -655,8 +683,8 @@ def main():
 
 if __name__ == "__main__":
     if WINDOWS and hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="replace")
-        sys.stderr.reconfigure(errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     try:
         main()
     except (ValueError, RuntimeError, OSError, KeyError) as e:

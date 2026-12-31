@@ -91,9 +91,71 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+  launcher:
+    name: Graphical launcher (${{ matrix.os }})
+    needs: [desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: JackboxUtility/JackboxUtility
+          ref: 5a1dcd0ad1b1f1efeb2c67021c275208f7499310
+          path: launcher-upstream
+          sparse-checkout: |
+            /*
+            !/jackbox_patcher/assets/audios/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: python launcher/prepare_upstream.py launcher-upstream
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-${{ matrix.os }}
+          path: launcher-input
+      - name: Extract matching CLI
+        shell: bash
+        run: |
+          python -c "import zipfile,pathlib; zipfile.ZipFile(next(pathlib.Path('launcher-input').glob('*.zip'))).extractall('launcher-cli')"
+      - uses: subosito/flutter-action@fd55f4c5af5b953cc57a2be44cb082c8f6635e8e # v2.21.0
+        with:
+          flutter-version: '3.35.1'
+          channel: stable
+      - name: Build Windows launcher
+        if: runner.os == 'Windows'
+        working-directory: launcher-upstream/jackbox_patcher
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build windows --release -t lib/main_release.dart
+      - name: Build macOS launcher
+        if: runner.os == 'macOS'
+        working-directory: launcher-upstream/jackbox_patcher
+        run: |
+          flutter pub get
+          flutter build macos --release -t lib/main_release.dart
+      - name: Package launcher
+        run: python launcher/package.py launcher-upstream
+      - name: Package matching corresponding source
+        if: runner.os == 'Windows'
+        run: python launcher/source_package.py launcher-upstream
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: launcher-${{ matrix.os }}
+          path: dist/jackbox-launcher-*.zip
+          if-no-files-found: error
+
   release:
     name: Publish GitHub release
-    needs: [desktop, android]
+    needs: [desktop, android, launcher]
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
@@ -171,6 +233,13 @@ jobs:
           pattern: desktop-*
           path: dist
           merge-multiple: true
+      - name: Download graphical launcher packages
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: launcher-*
+          path: dist
+          merge-multiple: true
       - name: Package desktop and checksums
         if: steps.version.outputs.publish == 'true'
         env:
@@ -179,6 +248,9 @@ jobs:
           set -euo pipefail
           for platform in windows-x64 macos-arm64 macos-x64 linux-x64; do
             test -s "dist/jackbox-desktop-$VERSION-$platform.zip"
+          done
+          for platform in windows-x64 macos-arm64 macos-x64 source; do
+            test -s "dist/jackbox-launcher-$VERSION-$platform.zip"
           done
           zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
           cd dist
@@ -193,5 +265,5 @@ jobs:
           notes="$RUNNER_TEMP/release-notes.md"
           awk -v version="$VERSION" '$0 == "## " version {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > "$notes"
           test -s "$notes"
-          printf '\nAndroid: release APK with permanent signing key. Desktop: standalone executables and source ZIP. Verify SHA256SUMS.txt before installation. Android signing certificate: ANDROID-CERTIFICATE.txt.\n' >> "$notes"
+          printf '\nAndroid: release APK with permanent signing key. Desktop: standalone CLI and graphical launcher with corresponding source ZIP. Verify SHA256SUMS.txt before installation. Android signing certificate: ANDROID-CERTIFICATE.txt.\n' >> "$notes"
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jackbox Client $VERSION" --notes-file "$notes" --latest dist/*
