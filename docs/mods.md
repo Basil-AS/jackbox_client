@@ -17,6 +17,8 @@
 
 ## Лаунчер
 
+Каталог поддерживает поиск, «Мои моды», фильтр найденных игр и обнаружение локальных журналов. Папка последнего выбора запоминается на компьютере. Статус журнала — не проверка целостности; хеши проверяются при выборе установки.
+
 1. Закройте игру и приостановите её обновления.
 2. Откройте «Модификации», выберите точное издание. Steam-папки ищутся автоматически; можно указать папку вручную, в том числе внутри macOS .app/Contents/Resources/games.
 3. Перейдите к автору. Для Community Edition соблюдайте предусмотренную автором проверку владения Steam-игрой.
@@ -32,6 +34,7 @@
 
 ```sh
 jackboxctl mods catalog
+jackboxctl mods inventory
 jackboxctl mods plan tmp2-ce-pack6 --target "/path/to/pack/games/TriviaDeath2" --source "/path/to/mod.zip"
 jackboxctl mods install tmp2-ce-pack6 --target "/path/to/pack/games/TriviaDeath2" --source "/path/to/mod.zip" --plan "<SHA-256 из plan>"
 jackboxctl mods status tmp2-ce-pack6 --target "/path/to/pack/games/TriviaDeath2"

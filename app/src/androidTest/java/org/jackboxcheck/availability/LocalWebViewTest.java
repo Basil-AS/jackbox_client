@@ -58,6 +58,9 @@ public class LocalWebViewTest {
             String foreign=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("ru"),"EFGH","Other",true);
             assertEquals("\"unsupported\"",evaluate(inst,web,foreign));
             assertEquals("true",evaluate(inst,web,"window.clicks===1"));
+            String fill=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("wi"),"EFGH","Recovery",false);
+            assertEquals("\"filled\"",evaluate(inst,web,fill));
+            assertEquals("true",evaluate(inst,web,"window.clicks===1 && document.getElementById('roomcode').value==='EFGH' && document.getElementById('nickname').value==='Recovery'"));
         }finally{
             inst.runOnMainSync(()->{WebView web=ref.get();if(web!=null){android.view.ViewGroup parent=(android.view.ViewGroup)web.getParent();if(parent!=null)parent.removeView(web);web.destroy();}activity.finish();});
         }

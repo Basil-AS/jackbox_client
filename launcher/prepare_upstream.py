@@ -36,6 +36,9 @@ overlay=lib/"jackbox_client"
 overlay.mkdir(exist_ok=True)
 shutil.copy2(here/"server_tools.dart",overlay)
 shutil.copy2(here/"mod_tools.dart",overlay)
+testdir=upstream/"test"
+testdir.mkdir(exist_ok=True)
+shutil.copy2(here/"workspace_test.dart",testdir/"jackbox_client_workspace_test.dart")
 lines=["// SPDX-License-Identifier: GPL-3.0-only",
        "class RussianCatalog {",
        "static const entries = <String,List<String>>{"]
@@ -62,21 +65,104 @@ replace("pages/main_container.dart",'        if (FlavorConfig.instance.name == "
             child: const Text('Модификации'),
           )),
         if (FlavorConfig.instance.name == "BETA")''')
-needle="              const SizedBox(height: 30),\n              !DeviceService.isWeb()"
-replace("pages/main_container.dart",needle,'''              const SizedBox(height: 10),
-              if (!DeviceService.isWeb())
-                FilledButton(
-                  onPressed: () => showDialog(context: context, builder: (_) => const ServerTools()),
-                  child: const SizedBox(width: 300, child: Center(child: Text('Серверы и контроллеры'))),
-                ),
-              const SizedBox(height: 10),
-              if (!DeviceService.isWeb())
-                FilledButton(
-                  onPressed: () => showDialog(context: context, dismissWithEsc: false, builder: (_) => const ModTools()),
-                  child: const SizedBox(width: 300, child: Center(child: Text('Модификации'))),
-                ),
-              const SizedBox(height: 30),
-              !DeviceService.isWeb()''')
+# Responsive desktop workspace: keep upstream library/patch/settings routes.
+main=lib/"pages/main_container.dart"
+src=main.read_text(encoding="utf-8")
+start=src.index("  Widget _buildMenu() {")
+end=src.index("  Widget _buildConnectedServer()",start)
+src=src[:start]+"""  Widget _buildMenu() {
+    final theme = FluentTheme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    Widget tile(String title, String subtitle, String action, VoidCallback run, {bool primary=false}) {
+      return Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xff202f38) : const Color(0xfff1f6f5),
+          border: Border.all(color: dark ? const Color(0xff40535d) : const Color(0xffd0dedb)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(subtitle, style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 14),
+          if(primary) FilledButton(onPressed: run, child: Text(action))
+          else Button(onPressed: run, child: Text(action)),
+        ]),
+      );
+    }
+    return Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 1000),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: LayoutBuilder(builder: (context, limits) {
+          final wide = limits.maxWidth >= 680;
+          final cards = <Widget>[
+            tile('Игры', 'Библиотека, поиск и запуск установленных игр.', 'Открыть библиотеку', () async {
+              await Navigator.pushNamed(context, "/searchMenu");
+              DiscordService().launchMenuPresence();
+            }, primary: true),
+            if(!DeviceService.isWeb() && APIService().cachedConfigurations?.getConfiguration("MAIN", "HIDE_PATCHER") != true)
+              tile('Переводы', 'Русификаторы и обновления игровых ресурсов.', 'Открыть переводы', () async {
+                await Navigator.pushNamed(context, "/patch");
+                DiscordService().launchMenuPresence();
+                if(mounted)setState((){});
+              }),
+            if(!DeviceService.isWeb())
+              tile('Подключение', 'Выбор сервера, контроллера и диагностика сети.', 'Проверить подключение',
+                () => showDialog(context: context, dismissWithEsc: false, builder: (_) => const ServerTools())),
+            if(!DeviceService.isWeb())
+              tile('Модификации', 'Каталог, локальная установка и безопасный откат.', 'Открыть моды',
+                () => showDialog(context: context, dismissWithEsc: false, builder: (_) => const ModTools())),
+          ];
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 12, runSpacing: 12, children: cards.map((card) =>
+              SizedBox(width: wide ? (limits.maxWidth-12)/2 : limits.maxWidth, child: card)).toList()),
+            const SizedBox(height: 14),
+            if(!DeviceService.isWeb()) Button(child: const Text('Настройки лаунчера'), onPressed: () async {
+              await Navigator.pushNamed(context, "/settings", arguments: UserData().packs);
+              DiscordService().launchMenuPresence();
+              if(mounted && APIService().cachedSelectedServer != null) {
+                setState((){_loaded=false;});
+                _load(false);
+              }
+            }),
+            if(APIService().cachedServerMessage?.menuComponent != null)
+              Padding(padding: const EdgeInsets.only(top: 18),
+                child: CustomServerComponentWidgetFactory(component: APIService().cachedServerMessage!.menuComponent!)),
+          ]);
+        }),
+      ),
+    ));
+  }
+
+"""+src[end:]
+# Use the original local application mark rather than remote catalog branding.
+start=src.index("  Widget _buildTitle() {")
+end=src.index("  Widget _buildLower()",start)
+src=src[:start]+"""  Widget _buildTitle() {
+    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      Image.asset("assets/logo.png", height: 66, width: 66),
+      const SizedBox(width: 14),
+      Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Jackbox Client', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+        Text('Каталог: ${APIService().cachedSelectedServer?.name ?? "не выбран"}'),
+      ])),
+    ]);
+  }
+
+"""+src[end:]
+needle="""? Column(children: [
+                const Spacer(),
+                _buildUpper(),
+                _buildLower(),
+                const Spacer(),
+              ])"""
+assert src.count(needle)==1
+src=src.replace(needle,"""? SingleChildScrollView(child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 22),
+                child: Column(children: [_buildUpper(), _buildLower()]),
+              ))""")
+main.write_text(src,encoding="utf-8")
 prepend("model/jackbox/jackbox_game.dart","import 'package:jackbox_patcher/jackbox_client/russian_catalog.dart';")
 replace("model/jackbox/jackbox_game.dart","  final String name;","  final String name;\n  final String? originalName;")
 replace("model/jackbox/jackbox_game.dart","    required this.name,","    required this.name,\n    this.originalName,")

@@ -615,11 +615,15 @@ def wrap(argv):
     os.execvpe(argv[0], argv, external_env())
 
 
-def room_test(code, backend, timeout):
+def room_test(code, backend, timeout, controller=None):
     if not re.fullmatch(r"[A-Z]{4}", code.upper()):
         raise ValueError("Нужен четырёхбуквенный код вашей комнаты.")
     host = BACKENDS[backend]
     names = ("Official",) if backend.startswith("official") else ("WI", "RU", "The Box", "TrGu")
+    if controller is not None:
+        if controller not in CONTROLLERS or controller.startswith("Unverified"):
+            raise ValueError("Контроллер не поддерживается.")
+        names=(controller,)
     for name in names:
         origin = "https://" + CONTROLLERS[name]
         r = request(host, ("/room/" if backend == "official-legacy" else "/api/v2/rooms/")+code.upper(), timeout, origin=origin)
@@ -685,7 +689,12 @@ def mod_targets(item):
 def manage_mods(args):
     import mod_manager as mods
     if args.action=="catalog":
-        return [dict(item,targets=mod_targets(item)) for item in mods.CATALOG]
+        installed=mods.inventory(STATE)
+        return [dict(item,targets=list(dict.fromkeys(mod_targets(item)+[
+            row["target"] for row in installed if row["mod"]==item["id"] and row["phase"]!="missing"
+        ])), installations=[row for row in installed if row["mod"]==item["id"]]) for item in mods.CATALOG]
+    if args.action=="inventory":
+        return mods.inventory(STATE)
     item=mods.entry(args.mod_id)
     selected=mods.check_target(item,args.target)
     for other in mods.CATALOG:
@@ -714,6 +723,7 @@ def main():
     s.add_argument("--samples", type=int, choices=range(1,11), default=3)
     s.add_argument("--timeout", type=float, default=3)
     s.add_argument("--json", action="store_true", help="Machine-readable diagnostics")
+    s.add_argument("--backends-only", action="store_true", help="Faster launch preflight (alternative backends only)")
     s = sub.add_parser("set", help="Batch set Steam launch options")
     s.add_argument("mode", choices=["klucva", "rujackbox", "klucva-port", "official", "best", "auto"])
     for s in (s, sub.add_parser("restore", help="Restore only managed launch options")):
@@ -724,9 +734,12 @@ def main():
     r.add_argument("code")
     r.add_argument("--backend", choices=list(BACKENDS), required=True)
     r.add_argument("--timeout", type=float, default=3)
+    r.add_argument("--controller", choices=["WI","RU","The Box","TrGu","Official"], help="Check only this controller origin")
+    sub.add_parser("packs",help="Installed Steam Party Packs as JSON")
     mod = sub.add_parser("mods", help="Local reversible game modifications")
     actions=mod.add_subparsers(dest="action",required=True)
-    actions.add_parser("catalog",help="Catalog and installed Steam targets")
+    actions.add_parser("catalog",help="Catalog, Steam targets and managed installations")
+    actions.add_parser("inventory",help="Local installation journals, including manually selected folders")
     for action in ("plan","install","status","restore"):
         m=actions.add_parser(action)
         m.add_argument("mod_id")
@@ -739,7 +752,7 @@ def main():
     if getattr(args, "timeout", 3) < 1 or getattr(args, "timeout", 3) > 10:
         p.error("--timeout must be 1–10 seconds")
     if args.cmd == "test":
-        rows = scan(args.samples, args.timeout)
+        rows = scan(args.samples, args.timeout,args.backends_only)
         if args.json:
             print(json.dumps(report_json(rows), ensure_ascii=False, allow_nan=False))
         else:
@@ -749,7 +762,9 @@ def main():
     elif args.cmd == "restore":
         apply(None, args, restore=True)
     elif args.cmd == "room":
-        room_test(args.code, args.backend, args.timeout)
+        room_test(args.code, args.backend, args.timeout,args.controller)
+    elif args.cmd == "packs":
+        print(json.dumps([{"number":n,"name":v[1]} for n,v in sorted(installed().items())],ensure_ascii=False))
     elif args.cmd == "mods":
         print(json.dumps(manage_mods(args),ensure_ascii=False,allow_nan=False))
 
