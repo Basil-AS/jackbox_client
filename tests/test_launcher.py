@@ -17,6 +17,16 @@ class LauncherTests(unittest.TestCase):
             title,desc=titles[key]
             self.assertRegex(title,r"[А-Яа-яЁё]")
             self.assertRegex(desc,r"[А-Яа-яЁё]")
+        expected_whatif={
+            "quiplash2":"Смехлыст 2",
+            "fibbage3":"Бредовуха 3",
+            "drawful_animate":"Рисовач: Анимач",
+            "teeko":"Футбол К.О.",
+            "thepollmine":"Подземнения",
+            "doominate":"Громинант",
+        }
+        for key,expected_title in expected_whatif.items():
+            self.assertEqual(titles[key][0],expected_title)
     def test_brand_archive_contains_expected_resources(self):
         names={"assets/logo.png","windows/runner/resources/app_icon.ico"}
         names.update(f"macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_{n}.png" for n in (16,32,64,128,256,512,1024))

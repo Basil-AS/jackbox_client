@@ -13,249 +13,841 @@ class ServerBridge {
     'rujackbox': 'server.rujackbox.loamfy.com',
     'klucva-port': 'jb-ecast.klucva.ru:38203',
   };
-  static const controllerHosts = <String,String>{
-    'What If?':'jackbox.fun','Jackbox.RU':'jackbox.ru','The Box':'jackbox.su',
-    'Translate Guardians':'jack.trgu.ru','Jackbox Games':'jackbox.tv',
+  static const controllerHosts = <String, String>{
+    'What If?': 'jackbox.fun',
+    'Jackbox.RU': 'jackbox.ru',
+    'The Box': 'jackbox.su',
+    'Translate Guardians': 'jack.trgu.ru',
+    'Jackbox Games': 'jackbox.tv',
   };
   static const labels = <String, String>{
-    'default': 'Без переопределения', 'auto':'Автоматически · лучший API', 'klucva': 'Клюква · 443',
-    'rujackbox': 'RuJackbox', 'klucva-port': 'Клюква · альтернативный порт',
+    'default': 'Без переопределения',
+    'auto': 'Автоматически · лучший API',
+    'klucva': 'Клюква',
+    'rujackbox': 'RuJackbox',
+    'klucva-port': 'Клюква :38203',
   };
+
   static String get cli {
     final directory = File(Platform.resolvedExecutable).parent.path;
     return '$directory${Platform.pathSeparator}jackboxctl${Platform.isWindows ? '.exe' : ''}';
   }
+
   static Future<ProcessResult> run(List<String> args) {
     if (!File(cli).existsSync()) throw StateError('Не найден встроенный jackboxctl');
-    return Process.run(cli,args,stdoutEncoding:utf8,stderrEncoding:utf8,runInShell:false)
-      .timeout(const Duration(seconds:90));
+    return Process.run(cli, args, stdoutEncoding: utf8, stderrEncoding: utf8, runInShell: false)
+        .timeout(const Duration(seconds: 90));
   }
+
   static Future<String> get mode async {
     final prefs = await SharedPreferences.getInstance();
     final value = prefs.getString('jackbox_client_backend') ?? 'default';
     return labels.containsKey(value) ? value : 'default';
   }
+
   static Future<void> setMode(String value) async {
     if (!labels.containsKey(value)) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('jackbox_client_backend', value);
   }
+
   static Future<String> get controller async {
-    final prefs=await SharedPreferences.getInstance();
-    final value=prefs.getString('jackbox_client_controller') ?? 'What If?';
-    return controllerHosts.containsKey(value)?value:'What If?';
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString('jackbox_client_controller') ?? 'What If?';
+    return controllerHosts.containsKey(value) ? value : 'What If?';
   }
+
   static Future<void> setController(String value) async {
-    if(!controllerHosts.containsKey(value))return;
-    await (await SharedPreferences.getInstance()).setString('jackbox_client_controller',value);
+    if (!controllerHosts.containsKey(value)) return;
+    await (await SharedPreferences.getInstance()).setString('jackbox_client_controller', value);
   }
+
   static Future<String?> get launchHost async {
-    final selected=await mode;
-    if(selected!='auto')return hosts[selected];
-    final result=await run(['test','--json','--samples','2','--timeout','2','--backends-only']);
-    if(result.exitCode!=0)throw StateError('Не удалось проверить backend');
-    final report=jsonDecode(result.stdout as String) as Map<String,dynamic>;
-    final best=hosts[report['backend']];
-    if(best==null)throw StateError('Нет доступного API; запуск отменён');
+    final selected = await mode;
+    if (selected != 'auto') return hosts[selected];
+    final result = await run(['test', '--json', '--samples', '2', '--timeout', '2', '--backends-only']);
+    if (result.exitCode != 0) throw StateError('Не удалось проверить backend');
+    final report = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+    final best = hosts[report['backend']];
+    if (best == null) throw StateError('Нет доступного API; запуск отменён');
     return best;
   }
 }
 
 class ServerTools extends StatefulWidget {
-  const ServerTools({super.key,this.runner});
+  const ServerTools({super.key, this.runner});
   final Future<ProcessResult> Function(List<String>)? runner;
+
   @override
   State<ServerTools> createState() => _ServerToolsState();
 }
+
 class _ServerToolsState extends State<ServerTools> {
-  static const roomBackends=<String,String>{
-    'klucva':'Клюква','rujackbox':'RuJackbox','klucva-port':'Клюква :38203',
-    'official':'Официальный Ecast','official-legacy':'Официальный Blobcast',
+  static const roomBackends = <String, String>{
+    'klucva': 'Клюква',
+    'rujackbox': 'RuJackbox',
+    'klucva-port': 'Клюква :38203',
+    'official': 'Официальный Ecast',
+    'official-legacy': 'Официальный Blobcast',
   };
-  static const origins=<String,String>{'What If?':'WI','Jackbox.RU':'RU','The Box':'The Box',
-    'Translate Guardians':'TrGu','Jackbox Games':'Official'};
-  static const groups=<String,String>{'all':'Все','backend':'Серверы','controller':'Контроллеры','catalog':'Каталоги'};
-  String controller='What If?', mode='default', status='Проверка ещё не запускалась.', filter='all';
-  String? recommended, checkedAt;
-  List<String> controllers=[];
-  List<dynamic> rows=[];
-  List<Map<String,dynamic>> packs=[];
-  int selectedPack=0;
-  bool busy=false, deep=false, onlyProblems=false, details=false;
+  static const origins = <String, String>{
+    'What If?': 'WI',
+    'Jackbox.RU': 'RU',
+    'The Box': 'The Box',
+    'Translate Guardians': 'TrGu',
+    'Jackbox Games': 'Official',
+  };
+  static const controllerNameById = <String, String>{
+    'WI': 'What If?',
+    'RU': 'Jackbox.RU',
+    'The Box': 'The Box',
+    'TrGu': 'Translate Guardians',
+    'Official': 'Jackbox Games',
+  };
+
+  String controller = 'What If?';
+  String mode = 'default';
+  String status = '';
+  String? recommended;
+  String? checkedAt;
+  Map<String, dynamic>? bestServer;
+  Map<String, dynamic>? bestController;
+  List<Map<String, dynamic>> rankedServers = [];
+  List<Map<String, dynamic>> rankedControllers = [];
+  List<dynamic> rows = [];
+  List<Map<String, dynamic>> packs = [];
+  int selectedPack = 0;
+  bool busy = false;
+  bool showAdvanced = false;
+
   @override
-  void initState() {super.initState();init();}
-  Future<ProcessResult> run(List<String> args)=>widget.runner?.call(args)??ServerBridge.run(args);
+  void initState() {
+    super.initState();
+    init();
+  }
+
+  Future<ProcessResult> run(List<String> args) =>
+      widget.runner?.call(args) ?? ServerBridge.run(args);
+
   Future<void> init() async {
-    final savedMode=await ServerBridge.mode,savedController=await ServerBridge.controller;
-    if(mounted)setState((){mode=savedMode;controller=savedController;});
-    try{
-      final r=await run(['packs']);
-      if(r.exitCode==0&&mounted)setState(()=>packs=(jsonDecode(r.stdout as String) as List)
-          .map((e)=>Map<String,dynamic>.from(e as Map)).toList());
-    }catch(_){}
-  }
-  Future<void> scan() async {
-    setState((){busy=true;status='Проверяем серверы и контроллеры…';recommended=null;rows=[];checkedAt=null;});
-    try{
-      final result=await run(['test','--json','--samples',deep?'5':'3']);
-      if(result.exitCode!=0)throw StateError(result.stderr.toString());
-      final parsed=jsonDecode(result.stdout as String) as Map<String,dynamic>;
-      if(mounted)setState((){
-        rows=(parsed['rows'] as List<dynamic>);recommended=parsed['backend'] as String?;
-        controllers=(parsed['controllers'] as List<dynamic>).map((v)=>v.toString()).toList();
-        status=parsed['reason'].toString();
-        final now=DateTime.now();checkedAt='${now.hour.toString().padLeft(2,'0')}:${now.minute.toString().padLeft(2,'0')}';
+    final savedMode = await ServerBridge.mode;
+    final savedController = await ServerBridge.controller;
+    if (mounted) {
+      setState(() {
+        mode = savedMode;
+        controller = savedController;
       });
-    }catch(error){if(mounted)setState(()=>status='Ошибка диагностики: $error');}
-    finally{if(mounted)setState(()=>busy=false);}
+    }
+    try {
+      final r = await run(['packs']);
+      if (r.exitCode == 0 && mounted) {
+        setState(() {
+          packs = (jsonDecode(r.stdout as String) as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        });
+      }
+    } catch (_) {}
   }
+
+  void _parseScanResult(Map<String, dynamic> parsed) {
+    rows = (parsed['rows'] as List<dynamic>? ?? []);
+    recommended = parsed['backend'] as String?;
+
+    if (parsed['ranked_servers'] is List) {
+      rankedServers = (parsed['ranked_servers'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } else {
+      rankedServers = _synthesizeServers(rows);
+    }
+
+    if (parsed['ranked_controllers'] is List) {
+      rankedControllers = (parsed['ranked_controllers'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } else {
+      rankedControllers = _synthesizeControllers(rows, parsed['controllers']);
+    }
+
+    bestServer = parsed['best_server'] is Map
+        ? Map<String, dynamic>.from(parsed['best_server'] as Map)
+        : (rankedServers.isNotEmpty ? rankedServers.first : null);
+
+    bestController = parsed['best_controller'] is Map
+        ? Map<String, dynamic>.from(parsed['best_controller'] as Map)
+        : (rankedControllers.isNotEmpty ? rankedControllers.first : null);
+  }
+
+  List<Map<String, dynamic>> _synthesizeServers(List<dynamic> rawRows) {
+    final result = <Map<String, dynamic>>[];
+    int rank = 1;
+    for (final r in rawRows) {
+      if (r is Map && r['group'] == 'backend') {
+        final good = (r['good'] as num?)?.toInt() ?? 0;
+        final n = (r['n'] as num?)?.toInt() ?? 0;
+        result.add({
+          'rank': rank++,
+          'id': r['name']?.toString() ?? 'klucva',
+          'label': ServerBridge.labels[r['name']] ?? r['name']?.toString() ?? 'Сервер',
+          'host': r['host']?.toString() ?? '',
+          'p50': r['median'],
+          'good': good,
+          'n': n,
+          'api_verified': r['kind'] == 'api' && good == n && n > 0,
+          'available': good == n && n > 0,
+          'status': good == n && n > 0 ? 'API стабилен' : 'Недоступен',
+        });
+      }
+    }
+    return result;
+  }
+
+  List<Map<String, dynamic>> _synthesizeControllers(List<dynamic> rawRows, dynamic compatRaw) {
+    final compat = compatRaw is List ? compatRaw.map((e) => e.toString()).toSet() : <String>{};
+    final result = <Map<String, dynamic>>[];
+    int rank = 1;
+    for (final r in rawRows) {
+      if (r is Map && r['group'] == 'controller') {
+        final id = r['name']?.toString() ?? '';
+        final good = (r['good'] as num?)?.toInt() ?? 0;
+        final n = (r['n'] as num?)?.toInt() ?? 0;
+        result.add({
+          'rank': rank++,
+          'id': id,
+          'label': controllerNameById[id] ?? id,
+          'host': r['host']?.toString() ?? '',
+          'p50': r['median'],
+          'good': good,
+          'n': n,
+          'available': good == n && n > 0,
+          'compatible': compat.contains(id),
+          'official': id == 'Official',
+          'status': good == n && n > 0 ? 'Стабильно' : 'Недоступен',
+        });
+      }
+    }
+    return result;
+  }
+
+  Future<void> scan() async {
+    setState(() {
+      busy = true;
+      status = 'Проверяем серверы и контроллеры…';
+    });
+    try {
+      final result = await run(['test', '--json', '--samples', '3']);
+      if (result.exitCode != 0) throw StateError(result.stderr.toString());
+      final parsed = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          _parseScanResult(parsed);
+          status = '';
+          final now = DateTime.now();
+          checkedAt =
+              '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => status = 'Ошибка проверки: $error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> selectMode(String value) async {
-    await ServerBridge.setMode(value);if(mounted)setState(()=>mode=value);
+    final target = ServerBridge.labels.containsKey(value) ? value : 'default';
+    await ServerBridge.setMode(target);
+    if (mounted) {
+      setState(() {
+        mode = target;
+        status = 'Выбран сервер для запуска игр: ${ServerBridge.labels[target]}.';
+      });
+    }
   }
-  Future<void> selectController(String value) async {
-    await ServerBridge.setController(value);if(mounted)setState(()=>controller=value);
+
+  Future<void> selectControllerByName(String name) async {
+    if (!ServerBridge.controllerHosts.containsKey(name)) return;
+    await ServerBridge.setController(name);
+    if (mounted) {
+      setState(() {
+        controller = name;
+        status = 'Выбран контроллер: $name (${ServerBridge.controllerHosts[name]}).';
+      });
+    }
   }
+
+  Future<void> openHost(String host) async {
+    final ok = await launchUrl(Uri.parse('https://$host/'), mode: LaunchMode.externalApplication);
+    if (mounted && !ok) setState(() => status = 'Не удалось открыть https://$host/.');
+  }
+
   Future<void> applySteam(bool restore) async {
-    setState((){busy=true;status='Готовим предварительный просмотр…';});
-    final args=<String>[...(restore?['restore']:['set',mode=='default'?'official':mode]),
-      if(selectedPack!=0)...['--pack',selectedPack.toString()]];
-    try{
-      final preview=await run([...args,'--dry-run']);
-      if(preview.exitCode!=0)throw StateError(preview.stderr.toString());
-      if(!mounted)return;
-      final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>ContentDialog(
-        title:Text(restore?'Откат параметров Steam':'Изменить параметры Steam'),
-        content:SizedBox(width:560,height:250,child:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          const Text('Закройте Steam перед применением.'),const SizedBox(height:8),Text(preview.stdout.toString()),
-        ]))),
-        actions:[Button(child:const Text('Отмена'),onPressed:()=>Navigator.pop(ctx,false)),
-          FilledButton(child:const Text('Steam закрыт · применить'),onPressed:()=>Navigator.pop(ctx,true))]));
-      if(confirmed==true){
-        final result=await run(args);
-        if(result.exitCode!=0)throw StateError(result.stderr.toString());
+    setState(() {
+      busy = true;
+      status = 'Готовим предварительный просмотр…';
+    });
+    final args = <String>[
+      ...(restore ? ['restore'] : ['set', mode == 'default' ? 'official' : mode]),
+      if (selectedPack != 0) ...['--pack', selectedPack.toString()],
+    ];
+    try {
+      final preview = await run([...args, '--dry-run']);
+      if (preview.exitCode != 0) throw StateError(preview.stderr.toString());
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => ContentDialog(
+          title: Text(restore ? 'Откат параметров Steam' : 'Изменить параметры Steam'),
+          content: SizedBox(
+            width: 540,
+            height: 230,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Закройте Steam перед применением.'),
+                  const SizedBox(height: 8),
+                  Text(preview.stdout.toString()),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            Button(child: const Text('Отмена'), onPressed: () => Navigator.pop(ctx, false)),
+            FilledButton(
+              child: const Text('Steam закрыт · применить'),
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        final result = await run(args);
+        if (result.exitCode != 0) throw StateError(result.stderr.toString());
         await ServerBridge.setMode('default');
-        if(mounted)setState((){mode='default';status='Готово. '+result.stdout.toString();});
-      }else if(mounted)setState(()=>status='Отменено; настройки не изменены.');
-    }catch(error){if(mounted)setState(()=>status='Ошибка: $error');}
-    finally{if(mounted)setState(()=>busy=false);}
+        if (mounted) {
+          setState(() {
+            mode = 'default';
+            status = 'Готово. ${result.stdout.toString().trim()}';
+          });
+        }
+      } else if (mounted) {
+        setState(() => status = 'Отменено; настройки Steam не изменены.');
+      }
+    } catch (error) {
+      if (mounted) setState(() => status = 'Ошибка: $error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
+
   Future<void> checkRoom() async {
-    final code=TextEditingController();String room=roomBackends.containsKey(mode)?mode:(recommended??'klucva');
-    final selection=await showDialog<List<String>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,localSet)=>ContentDialog(
-      title:const Text('Проверить свою комнату'),
-      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('Код с экрана игры'),const SizedBox(height:6),
-        TextBox(controller:code,placeholder:'ABCD',maxLength:4,inputFormatters:[FilteringTextInputFormatter.allow(RegExp('[A-Za-z]'))],
-          onChanged:(_)=>localSet((){})),
-        const SizedBox(height:12),ComboBox<String>(value:room,items:roomBackends.entries.map((e)=>ComboBoxItem(value:e.key,child:Text(e.value))).toList(),
-          onChanged:(v){if(v!=null)localSet(()=>room=v);}),
-        const SizedBox(height:8),Text('Один API-запрос на выбранный сервер с Origin ${ServerBridge.controllerHosts[controller]}. Код не отправляется другим серверам.'),
-      ]),actions:[Button(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),
-        FilledButton(onPressed:RegExp(r'^[A-Za-z]{4}$').hasMatch(code.text)?()=>Navigator.pop(ctx,[room,code.text.toUpperCase()]):null,child:const Text('Проверить'))])));
+    final code = TextEditingController();
+    String room = roomBackends.containsKey(mode) ? mode : (recommended ?? 'klucva');
+    final selection = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, localSet) => ContentDialog(
+          title: const Text('Проверить свою комнату'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Код с экрана игры'),
+              const SizedBox(height: 6),
+              TextBox(
+                controller: code,
+                placeholder: 'ABCD',
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[A-Za-z]'))],
+                onChanged: (_) => localSet(() {}),
+              ),
+              const SizedBox(height: 12),
+              ComboBox<String>(
+                value: room,
+                items: roomBackends.entries
+                    .map((e) => ComboBoxItem(value: e.key, child: Text(e.value)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) localSet(() => room = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            Button(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            FilledButton(
+              onPressed: RegExp(r'^[A-Za-z]{4}$').hasMatch(code.text)
+                  ? () => Navigator.pop(ctx, [room, code.text.toUpperCase()])
+                  : null,
+              child: const Text('Проверить'),
+            ),
+          ],
+        ),
+      ),
+    );
     code.dispose();
-    if(selection==null||!mounted)return;
-    setState((){busy=true;status='Проверяем комнату…';});
-    try{
-      final result=await run(['room',selection[1],'--backend',selection[0],'--controller',origins[controller]??'WI']);
-      if(result.exitCode!=0)throw StateError(result.stderr.toString());
-      if(mounted)setState(()=>status=result.stdout.toString().trim());
-    }catch(e){if(mounted)setState(()=>status='Ошибка проверки комнаты: $e');}
-    finally{if(mounted)setState(()=>busy=false);}
+    if (selection == null || !mounted) return;
+    setState(() {
+      busy = true;
+      status = 'Проверяем комнату…';
+    });
+    try {
+      final result = await run([
+        'room',
+        selection[1],
+        '--backend',
+        selection[0],
+        '--controller',
+        origins[controller] ?? 'WI',
+      ]);
+      if (result.exitCode != 0) throw StateError(result.stderr.toString());
+      if (mounted) setState(() => status = result.stdout.toString().trim());
+    } catch (e) {
+      if (mounted) setState(() => status = 'Ошибка проверки комнаты: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
-  String metric(dynamic value)=>value is num?value.toStringAsFixed(0):'—';
-  String get report=>['Jackbox Client · ${checkedAt??""}',for(final raw in rows)
-      '${raw['host']} ${raw['path']} ${raw['good']}/${raw['n']} p50=${metric(raw['median'])} p95=${metric(raw['p95'])} ms HTTP ${raw['codes']}',
-      'Сетевые пробы, не тест игры.'].join('\n');
-  Future<void> openController() async {
-    try{if(!await launchUrl(Uri.https(ServerBridge.controllerHosts[controller]!,'/'),mode:LaunchMode.externalApplication))
-      throw StateError('Не удалось открыть браузер');}
-    catch(e){if(mounted)setState(()=>status=e.toString());}
+
+  String _ms(dynamic value) => value is num ? '${value.toStringAsFixed(0)} мс' : '—';
+
+  String get _textReport {
+    final buf = StringBuffer('Jackbox Client — топ серверов и контроллеров\n');
+    if (bestServer != null) {
+      buf.writeln('Лучший сервер: ${bestServer!['label']} (${bestServer!['host']}) · ${_ms(bestServer!['p50'])}');
+    }
+    if (bestController != null) {
+      buf.writeln('Лучший контроллер: ${bestController!['label']} (${bestController!['host']}) · ${_ms(bestController!['p50'])}');
+    }
+    buf.writeln('\nТоп серверов:');
+    for (final s in rankedServers) {
+      buf.writeln('#${s['rank']} ${s['label']} (${s['host']}) · ${_ms(s['p50'])} · ${s['status']}');
+    }
+    buf.writeln('\nТоп контроллеров:');
+    for (final c in rankedControllers) {
+      buf.writeln('#${c['rank']} ${c['label']} (${c['host']}) · ${_ms(c['p50'])} · ${c['status']}');
+    }
+    return buf.toString().trim();
   }
+
   @override
   Widget build(BuildContext context) {
-    final theme=FluentTheme.of(context),dark=theme.brightness==Brightness.dark;
-    final background=dark?const Color(0xff202f38):const Color(0xffeef4f3);
-    final border=dark?const Color(0xff40535d):const Color(0xffccd9dc);
-    Widget panel(Widget child)=>Container(decoration:BoxDecoration(color:background,borderRadius:BorderRadius.circular(10),border:Border.all(color:border)),padding:const EdgeInsets.all(14),child:child);
-    Widget heading(String text)=>Text(text,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:17));
-    final visible=rows.where((r)=>(filter=='all'||r['group']==filter)&&(!onlyProblems||r['good']!=r['n'])).toList();
-    final count=rows.where((r)=>r['good']==r['n']).length;
-    final height=(MediaQuery.of(context).size.height-160).clamp(300.0,620.0).toDouble();
-    Widget settings()=>ListView(children:[
-      heading('Сервер запуска'),const SizedBox(height:10),
-      ComboBox<String>(isExpanded:true,value:mode,items:ServerBridge.labels.entries.map((e)=>ComboBoxItem(value:e.key,child:Text(e.value))).toList(),
-        onChanged:busy?null:(v){if(v!=null)selectMode(v);}),
-      const SizedBox(height:7),const Text('Применяется при запуске игры из лаунчера.'),
-      if(recommended!=null)...[
-        const SizedBox(height:8),FilledButton(onPressed:busy?null:()=>selectMode(recommended!),child:const Text('Использовать рекомендацию')),
-        const SizedBox(height:6),Button(onPressed:()async{
-          await Clipboard.setData(ClipboardData(text:'-jbg.config serverUrl=${ServerBridge.hosts[recommended]}'));
-          if(mounted)setState(()=>status='Параметр Steam скопирован.');
-        },child:const Text('Скопировать параметр Steam')),
-      ],
-      const SizedBox(height:18),heading('Контроллер'),const SizedBox(height:8),
-      ComboBox<String>(isExpanded:true,value:controller,items:ServerBridge.controllerHosts.keys.map((e)=>ComboBoxItem(value:e,child:Text(e))).toList(),
-          onChanged:busy?null:(v){if(v!=null)selectController(v);}),
-      const SizedBox(height:6),Text(ServerBridge.controllerHosts[controller]!),
-      const SizedBox(height:8),Button(onPressed:openController,child:const Text('Открыть контроллер')),
-      const SizedBox(height:6),Button(onPressed:busy?null:checkRoom,child:const Text('Проверить свою комнату')),
-      const SizedBox(height:18),heading('Steam вне лаунчера'),const SizedBox(height:8),
-      ComboBox<int>(isExpanded:true,value:selectedPack,items:[
-        const ComboBoxItem(value:0,child:Text('Все установленные паки')),
-        ...packs.map((p)=>ComboBoxItem(value:p['number'] as int,child:Text('Party Pack ${p['number']}'))),
-      ],onChanged:busy?null:(v){if(v!=null)setState(()=>selectedPack=v);}),
-      const SizedBox(height:8),Button(onPressed:busy?null:()=>applySteam(false),child:const Text('Настроить Steam…')),
-      const SizedBox(height:6),Button(onPressed:busy?null:()=>applySteam(true),child:const Text('Восстановить параметры…')),
-      const SizedBox(height:6),const Text('Не используйте два переопределения одновременно.'),
-    ]);
-    Widget results()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      heading(rows.isEmpty?'Диагностика':'$count из ${rows.length} проб стабильны'),
-      const SizedBox(height:7),
-      if(recommended!=null)Text('Рекомендация: ${ServerBridge.labels[recommended]} · ${controllers.isEmpty?'контроллеры не подтверждены':controllers.join(', ')}',
-        style:const TextStyle(fontWeight:FontWeight.w600)),
-      if(checkedAt!=null)Text('Замер в $checkedAt · при смене сети повторите проверку'),
-      const SizedBox(height:8),
-      Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
-        FilledButton(onPressed:busy?null:scan,child:Text(rows.isEmpty?'Проверить всё':'Повторить')),
-        Checkbox(checked:deep,onChanged:busy?null:(v)=>setState(()=>deep=v??false),content:const Text('5 замеров')),
-        ComboBox<String>(value:filter,items:groups.entries.map((e)=>ComboBoxItem(value:e.key,child:Text(e.value))).toList(),
-          onChanged:(v){if(v!=null)setState(()=>filter=v);}),
-        Checkbox(checked:onlyProblems,onChanged:(v)=>setState(()=>onlyProblems=v??false),content:const Text('Проблемы')),
-        Checkbox(checked:details,onChanged:(v)=>setState(()=>details=v??false),content:const Text('Детали')),
-      ]),
-      const SizedBox(height:10),
-      Expanded(child:rows.isEmpty?Center(child:Text(busy?'Идёт диагностика…':'Проверьте HTTPS и игровые API перед запуском.')):
-        visible.isEmpty?const Center(child:Text('Ничего не найдено')):ListView.builder(itemCount:visible.length,itemBuilder:(context,index){
-        final r=visible[index],ok=r['good']==r['n'];
-        final color=ok?(dark?const Color(0xff80dcb6):const Color(0xff146d50)):
-          (dark?const Color(0xffffb57b):const Color(0xff9a4a0b));
-        return Padding(padding:const EdgeInsets.only(bottom:7),child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Row(children:[Expanded(child:Text(r['host'].toString(),style:const TextStyle(fontWeight:FontWeight.w600),overflow:TextOverflow.ellipsis)),
-            Text('${r['good']}/${r['n']}',style:TextStyle(color:color,fontWeight:FontWeight.w600))]),
-          const SizedBox(height:4),Text('${r['path']=='/'?'HTTPS':r['path'].toString().startsWith('/room')?'Blobcast':'Ecast'}   ·   p50 ${metric(r['median'])} мс   p95 ${metric(r['p95'])} мс'),
-          if(details)...[const SizedBox(height:4),Text('DNS ${metric(r['dns'])} · TCP ${metric(r['tcp'])} · TLS ${metric(r['tls'])} мс'),
-            Text('HTTP ${r['codes']} · IP ${r['ip']??'—'}')],
-        ])));
-      })),
-      const SizedBox(height:8),const Text('p50/p95 — HTTP TTFB, не игровой RTT.',style:TextStyle(fontSize:12)),
-    ]);
+    final dark = FluentTheme.of(context).brightness == Brightness.dark;
+    final surface = dark ? const Color(0xff1e2d35) : const Color(0xfff4f8f7);
+    final cardBg = dark ? const Color(0xff23343d) : const Color(0xffffffff);
+    final border = dark ? const Color(0xff374c56) : const Color(0xffd0dedb);
+    final goodColor = dark ? const Color(0xff79ddb8) : const Color(0xff116e52);
+    final warnColor = dark ? const Color(0xffffb878) : const Color(0xff9a4a0b);
+    final ctrlAccent = dark ? const Color(0xff7fc4ff) : const Color(0xff1565c0);
+    final mutedText = dark ? const Color(0xffa7bcc6) : const Color(0xff526770);
+    final hasResults = rankedServers.isNotEmpty || rankedControllers.isNotEmpty;
+
+    Widget pill(String text, Color color) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+        );
+
+    Widget heroCard({
+      required String badge,
+      required Color accent,
+      required Map<String, dynamic>? item,
+      required String emptyTitle,
+      required String emptySub,
+      required List<Widget> actions,
+    }) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cardBg,
+          border: Border.all(color: item != null ? accent.withValues(alpha: 0.65) : border, width: 1.4),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(badge, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: accent)),
+                const Spacer(),
+                if (item != null) pill(_ms(item['p50']), accent),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              item?['label']?.toString() ?? emptyTitle,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              item != null
+                  ? '${item['host']} · ${item['status']} (${item['good']}/${item['n']})'
+                  : emptySub,
+              style: TextStyle(fontSize: 12.5, color: mutedText),
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 6, children: actions),
+            ],
+          ],
+        ),
+      );
+    }
+
+    Widget serverRow(Map<String, dynamic> s) {
+      final id = s['id']?.toString() ?? '';
+      final ok = s['available'] == true;
+      final isSelected = mode == id || (mode == 'default' && s['official'] == true);
+      final canSelect = ServerBridge.labels.containsKey(id) || s['official'] == true;
+      final badgeColor = s['api_verified'] == true ? goodColor : (ok ? warnColor : mutedText);
+      return Container(
+        margin: const EdgeInsets.only(bottom: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: cardBg,
+          border: Border.all(color: isSelected ? goodColor : border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 28,
+              child: Text(
+                '#${s['rank']}',
+                style: TextStyle(fontWeight: FontWeight.w700, color: s['rank'] == 1 && ok ? goodColor : mutedText),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s['label'].toString(), style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                  Text('${s['host']} · ${s['status']}', style: TextStyle(fontSize: 12, color: mutedText), overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            pill(_ms(s['p50']), badgeColor),
+            if (canSelect) ...[
+              const SizedBox(width: 8),
+              Button(
+                onPressed: busy ? null : () => selectMode(s['official'] == true ? 'default' : id),
+                child: Text(isSelected ? 'Выбран' : 'Выбрать'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    Widget controllerRow(Map<String, dynamic> c) {
+      final label = c['label']?.toString() ?? '';
+      final host = c['host']?.toString() ?? '';
+      final ok = c['available'] == true;
+      final compat = c['compatible'] == true;
+      final badgeColor = ok ? ctrlAccent : mutedText;
+      final subtitle = compat
+          ? '$host · совместим'
+          : (c['official'] == true ? '$host · официальный' : '$host · ${c['status']}');
+      return Container(
+        margin: const EdgeInsets.only(bottom: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: cardBg,
+          border: Border.all(color: controller == label ? ctrlAccent : border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 28,
+              child: Text(
+                '#${c['rank']}',
+                style: TextStyle(fontWeight: FontWeight.w700, color: c['rank'] == 1 && ok ? ctrlAccent : mutedText),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                  Text(subtitle, style: TextStyle(fontSize: 12, color: mutedText), overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            pill(_ms(c['p50']), badgeColor),
+            const SizedBox(width: 8),
+            Button(
+              onPressed: () {
+                selectControllerByName(label);
+                openHost(host);
+              },
+              child: const Text('Открыть'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final bestSrvId = bestServer?['id']?.toString() ?? '';
+    final bestCtrlLabel = bestController?['label']?.toString() ?? '';
+    final bestCtrlHost = bestController?['host']?.toString() ?? '';
+
     return ContentDialog(
-      constraints:const BoxConstraints(maxWidth:1120,maxHeight:830),title:const Text('Подключение и диагностика'),
-      content:SizedBox(width:990,height:height,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Expanded(child:LayoutBuilder(builder:(context,limits){
-          if(limits.maxWidth<680)return Column(children:[
-            SizedBox(height:170,child:panel(settings())),const SizedBox(height:10),Expanded(child:results()),
-          ]);
-          return Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-            SizedBox(width:limits.maxWidth*0.34,child:panel(settings())),const SizedBox(width:14),Expanded(child:results()),
-          ]);
-        })),
-        const SizedBox(height:8),if(busy)const ProgressBar(),
-        Text(status,maxLines:5,overflow:TextOverflow.ellipsis),
-      ])),
-      actions:[Button(onPressed:rows.isEmpty?null:()async{
-        await Clipboard.setData(ClipboardData(text:report));if(mounted)setState(()=>status='Отчёт скопирован.');
-      },child:const Text('Скопировать отчёт')),Button(onPressed:busy?null:()=>Navigator.pop(context),child:const Text('Закрыть'))],
+      constraints: const BoxConstraints(maxWidth: 980, maxHeight: 780),
+      title: const Text('Серверы и контроллеры'),
+      content: SizedBox(
+        width: 920,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: surface,
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton(
+                      onPressed: busy ? null : scan,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Text(
+                          hasResults ? 'Повторить проверку' : 'Проверить серверы и контроллеры',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'Активно: ${ServerBridge.labels[mode] ?? mode} · $controller',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        if (checkedAt != null)
+                          Text('Замер в $checkedAt', style: TextStyle(fontSize: 12, color: mutedText)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (busy) ...[
+                const SizedBox(height: 10),
+                const ProgressBar(),
+              ],
+              const SizedBox(height: 14),
+              if (!hasResults)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
+                  decoration: BoxDecoration(
+                    color: surface,
+                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'Нажмите «Проверить серверы и контроллеры»',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'За пару секунд покажем лучший сервер, лучший совместимый контроллер и рейтинг всех адресов.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: mutedText),
+                      ),
+                    ],
+                  ),
+                )
+              else ...[
+                LayoutBuilder(
+                  builder: (context, limits) {
+                    final wide = limits.maxWidth >= 640;
+                    final srvHero = heroCard(
+                      badge: 'ЛУЧШИЙ СЕРВЕР',
+                      accent: goodColor,
+                      item: bestServer,
+                      emptyTitle: 'Нет доступного сервера',
+                      emptySub: 'Повторите проверку или выберите вручную ниже.',
+                      actions: bestServer == null
+                          ? []
+                          : [
+                              FilledButton(
+                                onPressed: busy ? null : () => selectMode(bestSrvId),
+                                child: Text(mode == bestSrvId ? '✓ Выбран для игр' : 'Выбрать сервер'),
+                              ),
+                              Button(
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: '-jbg.config serverUrl=${bestServer!['host']}'),
+                                  );
+                                  if (mounted) setState(() => status = 'Параметр Steam скопирован.');
+                                },
+                                child: const Text('Скопировать для Steam'),
+                              ),
+                            ],
+                    );
+                    final ctrlHero = heroCard(
+                      badge: 'ЛУЧШИЙ КОНТРОЛЛЕР',
+                      accent: ctrlAccent,
+                      item: bestController,
+                      emptyTitle: 'Контроллер не подобран',
+                      emptySub: 'Выберите контроллер вручную из списка ниже.',
+                      actions: bestController == null
+                          ? []
+                          : [
+                              FilledButton(
+                                onPressed: () {
+                                  selectControllerByName(bestCtrlLabel);
+                                  openHost(bestCtrlHost);
+                                },
+                                child: const Text('Открыть сайт'),
+                              ),
+                              Button(
+                                onPressed: () => selectControllerByName(bestCtrlLabel),
+                                child: Text(controller == bestCtrlLabel ? '✓ Выбран' : 'Выбрать'),
+                              ),
+                            ],
+                    );
+                    if (wide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: srvHero),
+                          const SizedBox(width: 12),
+                          Expanded(child: ctrlHero),
+                        ],
+                      );
+                    }
+                    return Column(children: [srvHero, const SizedBox(height: 10), ctrlHero]);
+                  },
+                ),
+                const SizedBox(height: 16),
+                LayoutBuilder(
+                  builder: (context, limits) {
+                    final wide = limits.maxWidth >= 640;
+                    final serversCol = Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Топ игровых серверов', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 8),
+                        ...rankedServers.map(serverRow),
+                      ],
+                    );
+                    final controllersCol = Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Топ контроллеров', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 8),
+                        ...rankedControllers.map(controllerRow),
+                      ],
+                    );
+                    if (wide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: serversCol),
+                          const SizedBox(width: 14),
+                          Expanded(child: controllersCol),
+                        ],
+                      );
+                    }
+                    return Column(children: [serversCol, const SizedBox(height: 12), controllersCol]);
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              Button(
+                onPressed: () => setState(() => showAdvanced = !showAdvanced),
+                child: Text(showAdvanced ? 'Скрыть дополнительно ▲' : 'Дополнительно (Steam, комната, режим) ▾'),
+              ),
+              if (showAdvanced) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: surface,
+                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 240,
+                        child: ComboBox<String>(
+                          isExpanded: true,
+                          value: mode,
+                          items: ServerBridge.labels.entries
+                              .map((e) => ComboBoxItem(value: e.key, child: Text(e.value)))
+                              .toList(),
+                          onChanged: busy ? null : (v) => v != null ? selectMode(v) : null,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 210,
+                        child: ComboBox<int>(
+                          isExpanded: true,
+                          value: selectedPack,
+                          items: [
+                            const ComboBoxItem(value: 0, child: Text('Все паки Steam')),
+                            ...packs.map(
+                              (p) => ComboBoxItem(
+                                value: p['number'] as int,
+                                child: Text('Party Pack ${p['number']}'),
+                              ),
+                            ),
+                          ],
+                          onChanged: busy ? null : (v) => v != null ? setState(() => selectedPack = v) : null,
+                        ),
+                      ),
+                      Button(onPressed: busy ? null : () => applySteam(false), child: const Text('Настроить Steam…')),
+                      Button(onPressed: busy ? null : () => applySteam(true), child: const Text('Сбросить Steam…')),
+                      Button(onPressed: busy ? null : checkRoom, child: const Text('Проверить комнату')),
+                    ],
+                  ),
+                ),
+              ],
+              if (status.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(status, style: TextStyle(fontSize: 12.5, color: mutedText)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (hasResults)
+          Button(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: _textReport));
+              if (mounted) setState(() => status = 'Топ серверов и контроллеров скопирован.');
+            },
+            child: const Text('Скопировать отчёт'),
+          ),
+        Button(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Закрыть')),
+      ],
     );
   }
 }

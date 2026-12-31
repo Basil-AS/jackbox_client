@@ -49,7 +49,8 @@ def steam_dir():
         return Path.home() / "Library/Application Support/Steam"
     candidates = [Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"Steam",
                   Path.home()/".steam/steam",
-                  Path.home()/".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+                  Path.home()/".var/app/com.valvesoftware.Steam/.local/share/Steam",
+                  Path.home()/"snap/steam/common/.local/share/Steam"]
     return next((p for p in candidates if (p/"steamapps").is_dir()), candidates[0])
 
 STEAM = steam_dir()
@@ -63,6 +64,13 @@ BACKENDS = {
     "official": "ecast.jackboxgames.com",
     "official-legacy": "blobcast.jackboxgames.com",
 }
+BACKEND_LABELS = {
+    "klucva": "Клюква",
+    "rujackbox": "RuJackbox",
+    "official": "Официальный Ecast",
+    "klucva-port": "Клюква :38203",
+    "official-legacy": "Официальный Blobcast",
+}
 CONTROLLERS = {
     "WI": "jackbox.fun",
     "RU": "jackbox.ru",
@@ -71,6 +79,20 @@ CONTROLLERS = {
     "Official": "jackbox.tv",
     "Unverified 1": "jb.klucva.tv",
     "Unverified 2": "jackbox.website",
+}
+CONTROLLER_LABELS = {
+    "WI": "What If?",
+    "RU": "Jackbox.RU",
+    "The Box": "The Box",
+    "TrGu": "Translate Guardians",
+    "Official": "Jackbox Games",
+}
+COMPATIBLE_CONTROLLERS = {
+    "klucva": ["WI", "RU", "The Box", "TrGu"],
+    "rujackbox": ["WI", "RU"],
+    "klucva-port": [],
+    "official": ["Official"],
+    "official-legacy": ["Official"],
 }
 INVALID_CODE = "0000"  # not a normal four-letter game code; never enumerate rooms
 API_PATH = "/api/v2/rooms/" + INVALID_CODE
@@ -267,32 +289,156 @@ def fmt(value):
     return "—" if value is None or not math.isfinite(value) else f"{value:.0f}"
 
 
-def show(rows):
-    print("TTFB: время до первого байта, мс. HTTP/API — разные пробы.")
-    print(f"{'Сервис':<22} {'проба':<7} {'OK':<5} {'HTTP':<13} {'DNS':>5} {'TCP':>5} {'TLS':>5} {'p50':>5} {'p95':>5}  IP")
-    for (group, name, host, path, kind), s in rows.items():
-        label = "legacy" if path == LEGACY_PATH else "api" if path == API_PATH else "HTTPS"
-        print(f"{name:<22} {label:<7} {s['good']}/{s['n']:<3} {s['codes']:<13} "
-              f"{fmt(s['dns']):>5} {fmt(s['tcp']):>5} {fmt(s['tls']):>5} "
-              f"{fmt(s['median']):>5} {fmt(s['p95']):>5}  {s['ip']}")
+def _clean_metric(value):
+    return None if value is None or (isinstance(value, float) and not math.isfinite(value)) else round(value)
+
+
+def ranked_servers(rows):
+    items = []
+    for bid, label in BACKEND_LABELS.items():
+        host = BACKENDS[bid]
+        api_probes = [
+            row_data(rows, "backend", bid, path)
+            for path in (API_PATH, LEGACY_PATH)
+        ]
+        api_probes = [p for p in api_probes if p is not None]
+        http_probe = row_data(rows, "backend", bid, "/")
+        if not api_probes and http_probe is None:
+            continue
+        stable_api = [p for p in api_probes if p["good"] == p["n"] and p["n"] > 0]
+        api_ok = bool(stable_api)
+        https_ok = bool(http_probe and http_probe["good"] == http_probe["n"] and http_probe["n"] > 0)
+        if stable_api:
+            rep = min(stable_api, key=lambda p: p["score"])
+            status = "API стабилен"
+            tier = 0
+        elif https_ok:
+            rep = http_probe
+            status = "Только HTTPS"
+            tier = 1
+        else:
+            all_probes = api_probes + ([http_probe] if http_probe else [])
+            partial = [p for p in all_probes if p["good"] > 0]
+            if partial:
+                rep = min(partial, key=lambda p: p["score"])
+                status = "Нестабильно"
+                tier = 2
+            else:
+                rep = all_probes[0]
+                status = "Недоступен"
+                tier = 3
+        items.append((
+            (tier, 1 if bid == "klucva-port" else 0, rep["score"]),
+            {
+                "id": bid,
+                "label": label,
+                "host": host,
+                "p50": _clean_metric(rep["median"]),
+                "p95": _clean_metric(rep["p95"]),
+                "good": rep["good"],
+                "n": rep["n"],
+                "api_verified": api_ok,
+                "available": api_ok or https_ok,
+                "official": bid.startswith("official"),
+                "status": status,
+            },
+        ))
+    items.sort(key=lambda pair: pair[0])
+    result = []
+    for idx, (_, entry) in enumerate(items, 1):
+        entry["rank"] = idx
+        result.append(entry)
+    return result
+
+
+def ranked_controllers(rows, selected_backend):
+    compatible_ids = set(COMPATIBLE_CONTROLLERS.get(selected_backend, []))
+    items = []
+    for cid, label in CONTROLLER_LABELS.items():
+        host = CONTROLLERS[cid]
+        probe = row_data(rows, "controller", cid, "/")
+        if probe is None:
+            continue
+        stable = probe["good"] == probe["n"] and probe["n"] > 0
+        tier = 0 if stable else (1 if probe["good"] > 0 else 2)
+        compat = cid in compatible_ids
+        status = "Стабильно" if stable else ("Нестабильно" if probe["good"] > 0 else "Недоступен")
+        items.append((
+            (tier, probe["score"]),
+            {
+                "id": cid,
+                "label": label,
+                "host": host,
+                "p50": _clean_metric(probe["median"]),
+                "p95": _clean_metric(probe["p95"]),
+                "good": probe["good"],
+                "n": probe["n"],
+                "available": stable,
+                "compatible": compat,
+                "official": cid == "Official",
+                "status": status,
+                "_score": probe["score"],
+            },
+        ))
+    items.sort(key=lambda pair: pair[0])
+    result = []
+    for idx, (_, entry) in enumerate(items, 1):
+        entry["rank"] = idx
+        result.append(entry)
+    best = None
+    compat_stable = [e for e in result if e["available"] and e["compatible"]]
+    if compat_stable:
+        fastest = compat_stable[0]
+        wi = next((e for e in compat_stable if e["id"] == "WI"), None)
+        best = wi if wi and wi["_score"] <= fastest["_score"] + 150 else fastest
+    elif selected_backend != "klucva-port":
+        stable_any = [e for e in result if e["available"]]
+        if stable_any:
+            best = stable_any[0]
+    cleaned = [{k: v for k, v in e.items() if k != "_score"} for e in result]
+    best_clean = {k: v for k, v in best.items() if k != "_score"} if best else None
+    return cleaned, best_clean
+
+
+def show(rows, details=False):
     name, confidence = select_backend(rows)
-    confirmed = []
-    for controller in (() if name == "klucva-port" else ("WI", "RU") if name == "rujackbox" else ("WI", "RU", "The Box", "TrGu")):
-        name2 = controller
-        s = row_data(rows, "controller", name2, "/")
-        if s and s["good"] == s["n"]:
-            confirmed.append((s["score"], name2))
-    if confirmed:
-        confirmed.sort()
-        print(f"\nБыстрее по HTTPS: {CONTROLLERS[confirmed[0][1]]}")
-        wi = next((c for c in confirmed if c[1] == "WI"), None)
-        chosen = "WI" if wi and wi[0] <= confirmed[0][0]+150 else confirmed[0][1]
-        print(f"Рекомендованный контроллер: {CONTROLLERS[chosen]} (совместимость комнаты надо подтвердить)")
-    if name == "klucva-port":
-        print("Контроллер для альтернативного порта не подтверждён: выберите вручную.")
-    print("Рекомендованный backend:", name or "нет", "—", confidence)
-    if name:
-        print("Параметр Steam: -jbg.config serverUrl=" + BACKENDS[name])
+    servers = ranked_servers(rows)
+    controllers, best_ctrl = ranked_controllers(rows, name)
+    best_srv = next((s for s in servers if s["id"] == name), None) if name else None
+
+    print("=== ЛУЧШИЙ СЕРВЕР ===")
+    if best_srv:
+        print(f"  {best_srv['label']} ({best_srv['host']}) · {fmt(best_srv['p50'])} мс · {best_srv['status']} ({best_srv['good']}/{best_srv['n']})")
+        print("  Параметр Steam: -jbg.config serverUrl=" + BACKENDS[name])
+    else:
+        print("  Нет доступного альтернативного сервера —", confidence)
+
+    print("\n=== ЛУЧШИЙ КОНТРОЛЛЕР ===")
+    if best_ctrl:
+        print(f"  {best_ctrl['label']} ({best_ctrl['host']}) · {fmt(best_ctrl['p50'])} мс · {best_ctrl['status']} ({best_ctrl['good']}/{best_ctrl['n']})")
+    elif name == "klucva-port":
+        print("  Контроллер для альтернативного порта не подтверждён: выберите вручную.")
+    else:
+        print("  Нет стабильного контроллера.")
+
+    print("\n=== ТОП ИГРОВЫХ СЕРВЕРОВ ===")
+    for s in servers:
+        print(f"  #{s['rank']} {s['label']:<22} {s['host']:<28} {fmt(s['p50']):>4} мс  {s['status']} ({s['good']}/{s['n']})")
+
+    print("\n=== ТОП КОНТРОЛЛЕРОВ ===")
+    for c in controllers:
+        tag = "совместим" if c["compatible"] else ("официальный" if c["official"] else "")
+        print(f"  #{c['rank']} {c['label']:<22} {c['host']:<18} {fmt(c['p50']):>4} мс  {c['status']} ({c['good']}/{c['n']}) {tag}".rstrip())
+
+    if details:
+        print("\n=== ПОДРОБНЫЕ ПРОБЫ (TTFB, мс) ===")
+        print(f"{'Сервис':<22} {'проба':<7} {'OK':<5} {'HTTP':<13} {'DNS':>5} {'TCP':>5} {'TLS':>5} {'p50':>5} {'p95':>5}  IP")
+        for (group, srv_name, host, path, kind), s in rows.items():
+            label = "legacy" if path == LEGACY_PATH else "api" if path == API_PATH else "HTTPS"
+            print(f"{srv_name:<22} {label:<7} {s['good']}/{s['n']:<3} {s['codes']:<13} "
+                  f"{fmt(s['dns']):>5} {fmt(s['tcp']):>5} {fmt(s['tls']):>5} "
+                  f"{fmt(s['median']):>5} {fmt(s['p95']):>5}  {s['ip']}")
+    print("\nРекомендованный backend:", name or "нет", "—", confidence)
 
 
 # Lossless, small KeyValues text parser. It edits token ranges rather than
@@ -421,18 +567,40 @@ def read_vdf(path):
 
 def steam_closed():
     if WINDOWS:
-        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], env=external_env(), capture_output=True, text=True, errors="replace")
+        p = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], env=external_env(), capture_output=True, text=True, errors="replace", check=False)
         if p.returncode != 0:
             raise RuntimeError("Не удалось проверить процессы Steam; закройте Steam и повторите.")
         if re.search(r'(?im)^"(?:steam|steamwebhelper)\.exe",', p.stdout):
             raise RuntimeError("Полностью закройте Steam (Steam → Exit), затем повторите.")
         return
+    if SYSTEM == "Linux" and Path("/proc").is_dir():
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if comm in ("steam", "steamwebhelper"):
+                raise RuntimeError("Полностью закройте Steam (Steam → Quit Steam), затем повторите.")
+        return
     for name in ("steam_osx", "steam", "Steam", "steamwebhelper"):
-        p = subprocess.run(["pgrep", "-x", name], env=external_env(), capture_output=True)
+        p = subprocess.run(["pgrep", "-x", name], env=external_env(), capture_output=True, check=False)
         if p.returncode == 0:
             raise RuntimeError("Полностью закройте Steam (Steam → Quit Steam), затем повторите.")
         if p.returncode != 1:
             raise RuntimeError("Не удалось проверить процессы Steam.")
+
+
+def _unique_paths(paths):
+    seen = set()
+    result = []
+    for p in paths:
+        real = os.path.realpath(str(p))
+        if real not in seen:
+            seen.add(real)
+            result.append(p)
+    return result
 
 
 def installed():
@@ -447,7 +615,7 @@ def installed():
                     if path:
                         roots.append(Path(path)/"steamapps")
     games = {}
-    for folder in dict.fromkeys(roots):
+    for folder in _unique_paths(roots):
         for manifest in folder.glob("appmanifest_*.acf"):
             try:
                 app = value(parse(read_vdf(manifest)), "AppState")
@@ -641,12 +809,23 @@ def report_json(rows):
     backend, reason = select_backend(rows, require_api=True)
     candidates = {"klucva": ["WI", "RU", "The Box", "TrGu"],
                   "rujackbox": ["WI", "RU"], "klucva-port": []}.get(backend, [])
+    servers = ranked_servers(rows)
+    controllers, best_ctrl = ranked_controllers(rows, backend)
+    best_srv = next((s for s in servers if s["id"] == backend), None) if backend else None
     def clean(value):
         return None if isinstance(value, float) and not math.isfinite(value) else value
-    return {"backend": backend, "reason": reason, "controllers": candidates,
-            "rows": [{"group": k[0], "name": k[1], "host": k[2], "path": k[3], "kind": k[4],
-                      **{key: clean(value) for key, value in v.items()}}
-                     for k, v in rows.items()]}
+    return {
+        "backend": backend,
+        "reason": reason,
+        "controllers": candidates,
+        "best_server": best_srv,
+        "best_controller": best_ctrl,
+        "ranked_servers": servers,
+        "ranked_controllers": controllers,
+        "rows": [{"group": k[0], "name": k[1], "host": k[2], "path": k[3], "kind": k[4],
+                  **{key: clean(value) for key, value in v.items()}}
+                 for k, v in rows.items()],
+    }
 
 def mod_targets(item):
     """Discover only known Steam manifest IDs; non-Steam installs use folder picker."""
@@ -665,7 +844,7 @@ def mod_targets(item):
         except (OSError,ValueError,TypeError):
             pass
     results=[]
-    for root in dict.fromkeys(roots):
+    for root in _unique_paths(roots):
         manifest=root/("appmanifest_"+item["appid"]+".acf")
         try:
             app=value(parse(read_vdf(manifest)),"AppState")
@@ -712,6 +891,38 @@ def manage_mods(args):
     raise ValueError("Неизвестная операция")
 
 
+def run_update(args):
+    import updater as upd
+    if args.check and not args.apply:
+        data = upd.check_update(VERSION, target=args.target, env=external_env())
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+            return
+        print(f"Текущая версия: {data['current_version']}")
+        print(f"Последняя версия на GitHub: {data['latest_version']}")
+        if data["update_available"]:
+            print(f"Доступно обновление: {data['asset_name']}")
+            print(f"Страница релиза: {data['html_url']}")
+            print("Выполните `jackboxctl update` для загрузки, проверки подписи и установки.")
+        else:
+            print("Установлена актуальная версия.")
+        return
+    data = upd.apply_update(
+        VERSION,
+        target=args.target,
+        app_dir=args.app_dir,
+        wait_pid=args.wait_pid,
+        env=external_env(),
+    )
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+        return
+    print(data["reason"])
+    if data.get("updated"):
+        print(f"SHA-256: {data['sha256']}")
+        print(f"Проверка: {data['verification']}")
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_wrap":
         wrap(sys.argv[2:])
@@ -724,6 +935,7 @@ def main():
     s.add_argument("--timeout", type=float, default=3)
     s.add_argument("--json", action="store_true", help="Machine-readable diagnostics")
     s.add_argument("--backends-only", action="store_true", help="Faster launch preflight (alternative backends only)")
+    s.add_argument("--details", action="store_true", help="Show raw per-probe DNS/TCP/TLS table")
     s = sub.add_parser("set", help="Batch set Steam launch options")
     s.add_argument("mode", choices=["klucva", "rujackbox", "klucva-port", "official", "best", "auto"])
     for s in (s, sub.add_parser("restore", help="Restore only managed launch options")):
@@ -748,6 +960,13 @@ def main():
             m.add_argument("--source",required=True,help="Local ZIP or extracted game folder")
         if action=="install":
             m.add_argument("--plan",required=True,help="Exact preview fingerprint; close the game before installing")
+    u = sub.add_parser("update", help="Check or install verified updates from GitHub Releases")
+    u.add_argument("--check", action="store_true", help="Only check for updates without downloading")
+    u.add_argument("--apply", action="store_true", help="Download, verify and apply update")
+    u.add_argument("--target", choices=["cli", "launcher"], default="cli")
+    u.add_argument("--app-dir", help="Installed launcher directory (.app on macOS or folder on Windows)")
+    u.add_argument("--wait-pid", type=int, help="PID to wait for before swapping launcher files")
+    u.add_argument("--json", action="store_true", help="Machine-readable output")
     args = p.parse_args()
     if getattr(args, "timeout", 3) < 1 or getattr(args, "timeout", 3) > 10:
         p.error("--timeout must be 1–10 seconds")
@@ -756,7 +975,7 @@ def main():
         if args.json:
             print(json.dumps(report_json(rows), ensure_ascii=False, allow_nan=False))
         else:
-            show(rows)
+            show(rows, details=args.details)
     elif args.cmd == "set":
         apply(args.mode, args)
     elif args.cmd == "restore":
@@ -767,6 +986,8 @@ def main():
         print(json.dumps([{"number":n,"name":v[1]} for n,v in sorted(installed().items())],ensure_ascii=False))
     elif args.cmd == "mods":
         print(json.dumps(manage_mods(args),ensure_ascii=False,allow_nan=False))
+    elif args.cmd == "update":
+        run_update(args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,50 @@
+name: Сообщить об ошибке
+description: Сообщить о сбое, проблеме подключения или некорректной работе интерфейса
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за обращение. Не прикрепляйте коды активных комнат, личные пути и учётные данные.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа и компонент
+      options:
+        - Графический лаунчер (Windows)
+        - Графический лаунчер (macOS)
+        - Терминальная утилита jackboxctl (Windows / macOS / Linux)
+        - Android-приложение (APK)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия Jackbox Client
+      placeholder: "например, 0.6.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Что произошло?
+      description: Кратко опишите проблему и ожидаемое поведение.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыть ...
+        2. Нажать ...
+        3. Увидеть ошибку ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Обезличенный отчёт диагностики (по желанию)
+      description: Без реальных кодов комнат и локальных путей.
+      render: text

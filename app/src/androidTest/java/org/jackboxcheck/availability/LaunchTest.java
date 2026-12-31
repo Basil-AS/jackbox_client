@@ -20,14 +20,15 @@ public class LaunchTest {
             inst.runOnMainSync(()->{
                 View root=activity.findViewById(android.R.id.content);
                 assertNotNull(findButton(root,"Играть",true));
-                assertNull(findButton(root,"Проверить всё",true));
+                assertNull(findButton(root,"Проверить серверы и контроллеры",true));
                 assertFalse(((CheckerApplication)activity.getApplication()).running);
                 Button diagnostics=findButton(root,"Диагностика",true);
                 assertNotNull(diagnostics);diagnostics.performClick();
-                assertNotNull(findButton(root,"Проверить всё",true));
+                assertNotNull(findButton(root,"Проверить серверы и контроллеры",true));
                 assertFalse(((CheckerApplication)activity.getApplication()).running);
                 Button settings=findButton(root,"Настройки",true);
                 assertNotNull(settings);settings.performClick();
+                assertNotNull(findButton(root,"Проверить обновление на GitHub",true));
                 assertNotNull(findButton(root,"Очистить игровые данные",true));
             });
         } finally { inst.runOnMainSync(activity::finish); }

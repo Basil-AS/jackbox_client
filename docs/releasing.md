@@ -32,11 +32,21 @@ bash scripts/setup-signing.sh
 - `jackbox-desktop-VERSION-windows-x64.zip`, `-macos-arm64.zip`, `-macos-x64.zip`, `-linux-x64.zip`: CLI с Python внутри; системный curl 7.70+ остаётся необходимым.
 - `jackbox-desktop-VERSION-source.zip`: переносимые Python-скрипты и пусковые файлы.
 - `jackbox-launcher-VERSION-windows-x64.zip`, `-macos-arm64.zip`, `-macos-x64.zip` и `-source.zip`: GUI на основе GPL-3.0 Jackbox Utility, включая соответствующие исходники.
-- `SHA256SUMS.txt`, `ANDROID-CERTIFICATE.txt`: контрольные суммы и SHA-256 сертификата Android.
+- `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, `jackbox-client-VERSION.spdx.json`, `ANDROID-CERTIFICATE.txt`: контрольные суммы, Sigstore OIDC-подпись GitHub Actions, SPDX SBOM и SHA-256 сертификата Android.
 
-Проверка SHA-256 на macOS: `shasum -a 256 -c SHA256SUMS.txt`; на Linux: `sha256sum -c SHA256SUMS.txt`; на Windows: `Get-FileHash -Algorithm SHA256 <имя-файла>`. Сравните сертификат с предыдущим доверенным выпуском. Настольные исполняемые файлы не подписаны Authenticode/Developer ID и не нотарифицированы Apple. Проверяйте происхождение и суммы; при ограничениях политики используйте архив исходников.
+Проверка SHA-256 на macOS: `shasum -a 256 -c SHA256SUMS.txt`; на Linux: `sha256sum -c SHA256SUMS.txt`; на Windows: `Get-FileHash -Algorithm SHA256 <имя-файла>`. Проверка криптографической подписи GitHub OIDC (Sigstore Cosign):
 
-Для новой версии обновите `version.properties` (включая монотонный versionCode) и `CHANGELOG.md`. Существующие релизы не перезаписываются. JDK 17, Android SDK 36, Build Tools 36.0.0, Python 3.12. CI не обращается к игровым комнатам.
+```sh
+cosign verify-blob \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/Basil-AS/jackbox_client/.github/workflows/ci.yml@refs/heads/master" \
+  SHA256SUMS.txt
+```
+
+Сравните сертификат с предыдущим доверенным выпуском. Настольные исполняемые файлы не подписаны Authenticode/Developer ID и не нотарифицированы Apple. Проверяйте происхождение, подпись и суммы; при ограничениях политики используйте архив исходников.
+
+Для новой версии обновите `version.properties` (включая монотонный versionCode) и `CHANGELOG.md`. Существующие релизы не перезаписываются. JDK 21, Android SDK 36, Build Tools 36.0.0, Python 3.12. CI не обращается к игровым комнатам.
 
 
 ## Аттестация сборок GitHub

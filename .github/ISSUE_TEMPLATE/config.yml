@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Актуальные релизы и загрузки
+    url: https://github.com/Basil-AS/jackbox_client/releases
+    about: Скачать подписанный Android APK, десктопный лаунчер и CLI.
+  - name: Политика безопасности
+    url: https://github.com/Basil-AS/jackbox_client/blob/master/SECURITY.md
+    about: Информация о проверке подписей, контрольных сумм и сообщении об уязвимостях.

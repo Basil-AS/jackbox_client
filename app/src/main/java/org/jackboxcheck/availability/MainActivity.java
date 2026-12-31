@@ -32,11 +32,23 @@ import android.text.InputType;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 import org.jackboxcheck.availability.core.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import javax.net.ssl.HttpsURLConnection;
 
 public final class MainActivity extends Activity {
+    private static final String REPO = "Basil-AS/jackbox_client";
+    private static final String LATEST_RELEASE_API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    private static final String ALLOWED_DL_PREFIX = "https://github.com/" + REPO + "/releases/download/";
+    private static final String OBTAINIUM_LINK = "obtainium://add/https://github.com/" + REPO;
     private CheckerApplication app;
     private LinearLayout root, content, summary, groups, diagnostics;
     private ScrollView playPanel,settingsPanel;
@@ -45,7 +57,7 @@ public final class MainActivity extends Activity {
     private LinearLayout recentCard;
     private TextView connectionSummary, connectionEvidence, roomHint;
     private Button joinButton;
-    private boolean joining, foreground;
+    private boolean joining, foreground, showExtra;
     private int joinAttempt;
     private String lastStoredNick;
     private Endpoint chosen;
@@ -126,9 +138,9 @@ public final class MainActivity extends Activity {
         root.addView(settingsPanel,new LinearLayout.LayoutParams(-1,0,1));
         diagnostics=column();
         root.addView(diagnostics,new LinearLayout.LayoutParams(-1,0,1));
-        start=button("Проверить всё",true);
+        start=button("Проверить серверы и контроллеры",true);
         start.setId(View.generateViewId());
-        start.setContentDescription("Проверить все контроллеры и серверы");
+        start.setContentDescription("Проверить серверы и контроллеры");
         start.setOnClickListener(v->{ if(app.running) app.stop(); else { expanded.clear(); app.start(deep.isChecked()); }});
         diagnostics.addView(start,new LinearLayout.LayoutParams(-1,dp(54)));
         deep=new CheckBox(this);
@@ -427,6 +439,14 @@ public final class MainActivity extends Activity {
     }
     private ScrollView makeSettingsPanel(){
         ScrollView panel=new ScrollView(this);LinkedPanel body=new LinkedPanel(this);panel.addView(body);
+        LinearLayout updates=card(body);updates.addView(label("Обновления",21,text,true));gap(updates,6);
+        updates.addView(label("Установлена версия "+currentVersionName()+" · подписанный APK",14,muted,false));
+        gap(updates,8);
+        Button checkUpd=button("Проверить обновление на GitHub",true);
+        checkUpd.setOnClickListener(v->checkForUpdates(checkUpd));updates.addView(checkUpd);
+        gap(updates,6);
+        Button obtainium=button("Подключить Obtainium (автообновление)",false);
+        obtainium.setOnClickListener(v->openObtainium());updates.addView(obtainium);
         LinearLayout c=card(body);c.addView(label("Игровой экран",21,text,true));
         Switch keep=new Switch(this);keep.setText("Не выключать экран во время игры");keep.setTextColor(text);
         keep.setChecked(preferences.getBoolean("keep_screen",true));keep.setOnCheckedChangeListener((v,on)->preferences.edit().putBoolean("keep_screen",on).apply());c.addView(keep);
@@ -448,6 +468,103 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->clearGameData()).show();
         });privacy.addView(clear);
         return panel;
+    }
+    private String currentVersionName(){
+        try{
+            String v=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+            return v==null||v.isEmpty()?"0.0.0":v;
+        }catch(Exception ex){return "0.0.0";}
+    }
+    private static int compareVersions(String a,String b){
+        String[] pa=a.replaceFirst("^[vV]","").replaceFirst("-.*$","").split("\\."),
+                 pb=b.replaceFirst("^[vV]","").replaceFirst("-.*$","").split("\\.");
+        for(int i=0;i<3;i++){
+            int va=i<pa.length?parseIntSafe(pa[i]):0,vb=i<pb.length?parseIntSafe(pb[i]):0;
+            if(va!=vb)return Integer.compare(va,vb);
+        }
+        return 0;
+    }
+    private static int parseIntSafe(String s){try{return Integer.parseInt(s.trim());}catch(NumberFormatException e){return 0;}}
+    private void openObtainium(){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(OBTAINIUM_LINK)));}
+        catch(android.content.ActivityNotFoundException ex){
+            new AlertDialog.Builder(this).setTitle("Obtainium не установлен")
+                .setMessage("Установите Obtainium и добавьте источник:\nhttps://github.com/"+REPO)
+                .setPositiveButton("Открыть GitHub Releases",(d,w)->openUrl("https://github.com/"+REPO+"/releases"))
+                .setNegativeButton("Закрыть",null).show();
+        }
+    }
+    private void openUrl(String url){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+        catch(android.content.ActivityNotFoundException ex){Toast.makeText(this,"Нет браузера",Toast.LENGTH_SHORT).show();}
+    }
+    private void checkForUpdates(Button btn){
+        btn.setEnabled(false);btn.setText("Проверяем GitHub…");
+        String current=currentVersionName();
+        new Thread(()->{
+            String error=null,latest=null,htmlUrl="https://github.com/"+REPO+"/releases",apkUrl=null,digest=null,notes="";
+            boolean hasSigstore=false;
+            HttpsURLConnection conn=null;
+            try{
+                conn=(HttpsURLConnection)new URL(LATEST_RELEASE_API).openConnection();
+                conn.setRequestMethod("GET");conn.setConnectTimeout(6000);conn.setReadTimeout(8000);
+                conn.setRequestProperty("Accept","application/vnd.github+json");
+                conn.setRequestProperty("User-Agent","JackboxClient-Android/"+current);
+                int code=conn.getResponseCode();
+                if(code!=200)throw new java.io.IOException("HTTP "+code);
+                StringBuilder sb=new StringBuilder();
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(conn.getInputStream(),StandardCharsets.UTF_8))){
+                    String ln;while((ln=r.readLine())!=null&&sb.length()<131072)sb.append(ln).append('\n');
+                }
+                JSONObject rel=new JSONObject(sb.toString());
+                if(rel.optBoolean("draft",false)||rel.optBoolean("prerelease",false))throw new java.io.IOException("Стабильный релиз не найден");
+                latest=rel.optString("tag_name","").replaceFirst("^[vV]","");
+                htmlUrl=rel.optString("html_url",htmlUrl);
+                notes=rel.optString("body","").trim();
+                JSONArray assets=rel.optJSONArray("assets");
+                String expectedApk="jackbox-check-"+latest+".apk";
+                if(assets!=null){
+                    for(int i=0;i<assets.length();i++){
+                        JSONObject a=assets.optJSONObject(i);if(a==null)continue;
+                        String name=a.optString("name",""),url=a.optString("browser_download_url","");
+                        if(expectedApk.equals(name)&&url.startsWith(ALLOWED_DL_PREFIX)){
+                            apkUrl=url;digest=a.optString("digest","");
+                        }
+                        if("SHA256SUMS.txt.sigstore.json".equals(name))hasSigstore=true;
+                    }
+                }
+            }catch(Exception ex){error=ex.getMessage()!=null?ex.getMessage():ex.getClass().getSimpleName();}
+            finally{if(conn!=null)conn.disconnect();}
+            final String fErr=error,fLatest=latest,fHtml=htmlUrl,fApk=apkUrl,fDigest=digest,fNotes=notes;
+            final boolean fSig=hasSigstore;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                btn.setEnabled(true);btn.setText("Проверить обновление на GitHub");
+                if(!foreground)return;
+                if(fErr!=null||fLatest==null||fLatest.isEmpty()){
+                    new AlertDialog.Builder(this).setTitle("Проверка обновлений")
+                        .setMessage("Не удалось связаться с GitHub: "+(fErr==null?"нет ответа":fErr))
+                        .setPositiveButton("ОК",null).show();
+                    return;
+                }
+                if(compareVersions(fLatest,current)<=0){
+                    new AlertDialog.Builder(this).setTitle("Обновлений нет")
+                        .setMessage("Установлена актуальная версия ("+current+").")
+                        .setPositiveButton("ОК",null).show();
+                    return;
+                }
+                StringBuilder msg=new StringBuilder("Доступна версия "+fLatest+" (у вас "+current+").\n");
+                msg.append(fSig?"Релиз подписан (APK + Sigstore OIDC + GitHub Attestations).\n":"Релиз подписан постоянным ключом Android.\n");
+                if(fDigest!=null&&!fDigest.isEmpty())msg.append("APK ").append(fDigest.length()>24?fDigest.substring(0,24)+"…":fDigest).append("\n");
+                if(!fNotes.isEmpty())msg.append("\n").append(fNotes.length()>450?fNotes.substring(0,450)+"…":fNotes);
+                AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Доступно обновление "+fLatest).setMessage(msg.toString())
+                    .setPositiveButton("Обновить в Obtainium",(d,w)->openObtainium())
+                    .setNegativeButton("Позже",null);
+                if(fApk!=null)b.setNeutralButton("Скачать APK",(d,w)->openUrl(fApk));
+                else b.setNeutralButton("Открыть релиз",(d,w)->openUrl(fHtml));
+                b.show();
+            });
+        },"update-check").start();
     }
     private void clearGameData(){
         try{
@@ -511,15 +628,15 @@ public final class MainActivity extends Activity {
     private void render() {
         network.setText(networkName()+" · локально");
         refreshConnection();
-        start.setText(app.running?"Остановить":"Проверить всё");
-        start.setContentDescription(app.running?"Остановить проверку":"Проверить все контроллеры и серверы");
+        start.setText(app.running?"Остановить":"Проверить серверы и контроллеры");
+        start.setContentDescription(app.running?"Остановить проверку":"Проверить серверы и контроллеры");
         deep.setEnabled(!app.running);
         bar.setVisibility(app.running?View.VISIBLE:View.GONE);
         bar.setMax(Math.max(1,app.total)); bar.setProgress(app.done);
         if(app.running) progress.setText("Проверка "+app.done+" / "+app.total+" маршрутов");
         else if(app.cancelled) progress.setText("Проверка остановлена · частичные результаты");
         else if(app.completed) progress.setText("Готово · "+app.samples+" замера · "+Math.max(0,(SystemClock.elapsedRealtime()-app.testedAt)/60000)+" мин назад");
-        else progress.setText("3 замера: доступность, задержка и стабильность");
+        else progress.setText("Нажмите кнопку — покажем лучший сервер и лучший контроллер");
         share.setVisibility(!app.results.isEmpty()?View.VISIBLE:View.GONE);
         if(page!=1)return;
         final int scrollY=scroll.getScrollY();
@@ -528,83 +645,133 @@ public final class MainActivity extends Activity {
             LinearLayout c=card(summary);
             c.addView(label(app.running?"Проверяем сеть…":"Проверка одним нажатием",20,text,true));
             gap(c,8);
-            c.addView(label("Контроллеры, игровые API и каталоги переводов. Официальные и альтернативные адреса проверяются независимо.",15,muted,false));
-            if(!app.running) {
-                gap(c,8);
-                c.addView(label("HTTPS и API показывают сетевую доступность, не гарантируют создание комнаты или игровой WebSocket.",13,muted,false));
-            }
+            c.addView(label("Определим самый быстрый и стабильный игровой сервер и совместимый контроллер для вашей сети.",15,muted,false));
             return;
         }
         if(app.completed && !app.fresh()){
             LinearLayout c=card(summary);c.addView(label("Сеть изменилась · результаты устарели",18,warn,true));
-            c.addView(label("Повторите тест перед выбором сервера.",14,muted,false));
+            c.addView(label("Повторите проверку перед выбором сервера.",14,muted,false));
         }else if (app.completed) renderSummary();
-        for (Endpoint.Kind kind : Endpoint.Kind.values()) renderGroup(kind);
+        renderRankedGroup(Endpoint.Kind.BACKEND, "Топ игровых серверов", false);
+        renderRankedGroup(Endpoint.Kind.CONTROLLER, "Топ контроллеров", true);
+        Button extraBtn=button(showExtra?"Скрыть каталоги и доп. адреса ▲":"Каталоги и доп. адреса ▾",false);
+        extraBtn.setOnClickListener(v->{showExtra=!showExtra;render();});
+        groups.addView(extraBtn,new LinearLayout.LayoutParams(-1,dp(44)));
+        gap(groups,8);
+        if(showExtra){
+            renderExtraGroup();
+        }
         scroll.post(()->scroll.scrollTo(0,scrollY));
     }
     private void renderSummary() {
         Ranker.Choice choice=Ranker.choose(app.results);
-        LinearLayout c=card(summary);
-        c.addView(label("Рекомендация",14,muted,true));
-        gap(c,6);
+        // Карточка 1: ЛУЧШИЙ СЕРВЕР
+        LinearLayout srv=card(summary);
+        srv.addView(label("ЛУЧШИЙ СЕРВЕР",12,primary,true));
+        gap(srv,4);
         if (choice.backend==null) {
-            c.addView(label("Нет стабильного альтернативного сервера",20,text,true));
-            gap(c,6);
-            c.addView(label("Проверьте сеть или повторите расширенный тест. Официальные адреса показаны отдельно.",14,muted,false));
+            srv.addView(label("Нет стабильного альтернативного сервера",19,text,true));
+            gap(srv,4);
+            srv.addView(label("Проверьте сеть или выберите сервер вручную из списка ниже.",13,muted,false));
         } else {
-            c.addView(label("Сервер для запуска на компьютере",13,muted,true));
-            c.addView(label(choice.backend.endpoint.name,24,text,true));
-            c.addView(label(choice.backend.endpoint.host,14,muted,false));
-            if(choice.controller!=null) {
-                gap(c,5);
-                c.addView(label("Контроллер для телефона · "+choice.controller.endpoint.host,15,text,true));
-                c.addView(label(Compatibility.evidence(choice.backend.endpoint.id,choice.controller.endpoint),13,muted,false));
-            }
-            gap(c,8);
-            c.addView(label(choice.apiVerified?"API ответил стабильно · комната не проверена":"Только HTTPS · игровая работоспособность не подтверждена",
-                    14,choice.apiVerified?good:warn,true));
-            if(choice.portWarning) c.addView(label("Проверьте, поддерживает ли контроллер порт 38203.",13,warn,false));
-            LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); gap(c,12);
-            Button copy=button("Скопировать Steam",false);
+            Stats st=choice.backend.headline();
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout left=column();
+            left.addView(label(choice.backend.endpoint.name,22,text,true));
+            left.addView(label(choice.backend.endpoint.host,13,muted,false));
+            row.addView(left,new LinearLayout.LayoutParams(0,-2,1));
+            row.addView(label(st!=null&&st.p50>=0?st.p50+" мс":"—",22,choice.apiVerified?good:warn,true));
+            srv.addView(row);
+            gap(srv,6);
+            srv.addView(label(choice.apiVerified?"API стабилен":"Только HTTPS",13,choice.apiVerified?good:warn,true));
+            if(choice.portWarning) srv.addView(label("Проверьте поддержку порта 38203 в контроллере.",12,warn,false));
+            gap(srv,10);
+            Button copy=button("Скопировать для Steam",false);
             copy.setOnClickListener(v->copy("-jbg.config serverUrl="+choice.backend.endpoint.host));
-            row.addView(copy,new LinearLayout.LayoutParams(0,dp(46),1));
-            if(choice.controller!=null) {
-                Button open=button("Выбрать",true);
-                open.setOnClickListener(v->{setConnection(choice.controller.endpoint,choice.backend.endpoint);showPage(0);});
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1); lp.leftMargin=dp(8); row.addView(open,lp);
-            }
-            c.addView(row);
-            if(choice.controller!=null){
-                Button browser=button("Открыть в браузере",false);browser.setOnClickListener(v->open(choice.controller.endpoint.host));c.addView(browser);
-                if(choice.controller.endpoint.id.equals("wi")){
-                    c.addView(label("What If? → Пользовательский сервер: при необходимости укажите адрес сервера вручную. Мы не меняем настройку сайта автоматически.",13,muted,false));
-                    Button host=button("Скопировать адрес сервера",false);host.setOnClickListener(v->copy(choice.backend.endpoint.host));c.addView(host);
-                }
-            }
+            srv.addView(copy,new LinearLayout.LayoutParams(-1,dp(44)));
         }
-        gap(c,7);
-        c.addView(label("Рейтинг учитывает успешные запросы и задержку. Это не измерение игровых лагов, загрузки сервера или совместимости комнаты.",12,muted,false));
+        // Карточка 2: ЛУЧШИЙ КОНТРОЛЛЕР
+        LinearLayout ctrl=card(summary);
+        ctrl.addView(label("ЛУЧШИЙ КОНТРОЛЛЕР",12,primary,true));
+        gap(ctrl,4);
+        if (choice.controller==null) {
+            ctrl.addView(label("Контроллер не подобран",19,text,true));
+            gap(ctrl,4);
+            ctrl.addView(label("Выберите контроллер вручную из рейтинга ниже.",13,muted,false));
+        } else {
+            Stats st=choice.controller.headline();
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout left=column();
+            left.addView(label(choice.controller.endpoint.name,22,text,true));
+            left.addView(label(choice.controller.endpoint.host,13,muted,false));
+            row.addView(left,new LinearLayout.LayoutParams(0,-2,1));
+            row.addView(label(st!=null&&st.p50>=0?st.p50+" мс":"—",22,good,true));
+            ctrl.addView(row);
+            gap(ctrl,6);
+            if(choice.backend!=null) ctrl.addView(label(Compatibility.evidence(choice.backend.endpoint.id,choice.controller.endpoint),13,muted,false));
+            gap(ctrl,10);
+            LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);
+            Button select=button("Выбрать и играть",true);
+            select.setOnClickListener(v->{setConnection(choice.controller.endpoint,choice.backend==null?null:choice.backend.endpoint);showPage(0);});
+            actions.addView(select,new LinearLayout.LayoutParams(0,dp(44),1));
+            Button browser=button("Открыть сайт",false);
+            browser.setOnClickListener(v->open(choice.controller.endpoint.host));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);lp.leftMargin=dp(8);
+            actions.addView(browser,lp);
+            ctrl.addView(actions);
+        }
     }
-    private void renderGroup(Endpoint.Kind kind) {
-        boolean exists=false;
-        for(Result r:app.results) if(r.endpoint.kind==kind) {exists=true;break;}
-        if(!exists)return;
-        TextView title=label(kind==Endpoint.Kind.CONTROLLER?"Контроллеры":kind==Endpoint.Kind.BACKEND?"Игровые серверы":"Каталоги переводов",18,text,true);
-        groups.addView(title);
+    private static int resultTier(Result r){
+        Stats st=r.headline();
+        if(r.endpoint.kind==Endpoint.Kind.BACKEND){
+            if(r.apiStable())return 0;
+            if(st!=null&&st.stable())return 1;
+            return st!=null&&st.good>0?2:3;
+        }
+        if(st!=null&&st.stable())return 0;
+        return st!=null&&st.good>0?1:2;
+    }
+    private static double resultScore(Result r){
+        if(r.apiStable())return r.bestApi().score();
+        Stats st=r.headline();
+        return st==null?Double.POSITIVE_INFINITY:st.score();
+    }
+    private void renderRankedGroup(Endpoint.Kind kind, String heading, boolean playableOnly) {
+        List<Result> list=new ArrayList<>();
+        for(Result r:app.results){
+            if(r.endpoint.kind!=kind)continue;
+            if(playableOnly && !ControllerPolicy.playable(r.endpoint))continue;
+            list.add(r);
+        }
+        if(list.isEmpty())return;
+        Collections.sort(list,(a,b)->{
+            int t=Integer.compare(resultTier(a),resultTier(b));
+            if(t!=0)return t;
+            return Double.compare(resultScore(a),resultScore(b));
+        });
+        groups.addView(label(heading,18,text,true));
         gap(groups,7);
-        for(Result r:app.results) if(r.endpoint.kind==kind) renderResult(r);
+        for(int i=0;i<list.size();i++) renderResult(list.get(i),i+1);
         gap(groups,6);
     }
-    private void renderResult(Result r) {
+    private void renderExtraGroup(){
+        List<Result> extra=new ArrayList<>();
+        for(Result r:app.results){
+            if(r.endpoint.kind==Endpoint.Kind.CATALOG || (r.endpoint.kind==Endpoint.Kind.CONTROLLER && !ControllerPolicy.playable(r.endpoint))) extra.add(r);
+        }
+        for(Result r:extra) renderResult(r,0);
+    }
+    private void renderResult(Result r, int rank) {
         LinearLayout c=card(groups);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL); head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout left=column();
-        left.addView(label(r.endpoint.name,17,text,true));
+        String prefix=rank>0?"#"+rank+" ":"";
+        left.addView(label(prefix+r.endpoint.name,17,text,true));
         left.addView(label(r.endpoint.host,12,muted,false));
         head.addView(left,new LinearLayout.LayoutParams(0,-2,1));
         Stats stats=r.headline();
-        TextView latency=label(stats!=null && stats.p50>=0 ? stats.p50+" мс" : "—",22,text,true);
+        TextView latency=label(stats!=null && stats.p50>=0 ? stats.p50+" мс" : "—",20,text,true);
         latency.setGravity(Gravity.END);
         head.addView(latency);
         c.addView(head);
@@ -612,11 +779,11 @@ public final class MainActivity extends Activity {
         boolean stable=stats!=null && stats.stable();
         boolean api=r.apiStable();
         String status=stats==null?"Проверяется":stats.good==0?"Нет ответа":stable?"Стабильно":"Нестабильно";
-        if(r.endpoint.kind==Endpoint.Kind.BACKEND && stable) status=api?"API отвечает":"Только HTTPS";
-        if(stats!=null) status+=" · "+stats.good+"/"+stats.requested+" · "+(stats.p95<0?"—":("p95 "+stats.p95+" мс"));
+        if(r.endpoint.kind==Endpoint.Kind.BACKEND && stable) status=api?"API стабилен":"Только HTTPS";
+        if(stats!=null) status+=" · "+stats.good+"/"+stats.requested;
         c.addView(label(status,14,stats==null?muted:stable?(r.endpoint.kind==Endpoint.Kind.BACKEND && !api?warn:good):stats.good>0?warn:bad,true));
         TextView details=label(expanded.contains(r.endpoint.id)?"Скрыть детали  ▲":"Детали проверки  ▾",13,primary,true);
-        details.setPadding(0,dp(11),0,dp(5)); c.addView(details);
+        details.setPadding(0,dp(10),0,dp(4)); c.addView(details);
         c.setClickable(true); c.setFocusable(true);
         c.setOnClickListener(v->{if(!expanded.add(r.endpoint.id)) expanded.remove(r.endpoint.id); render();});
         if(expanded.contains(r.endpoint.id)) {

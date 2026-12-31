@@ -134,6 +134,115 @@ class DesktopTests(unittest.TestCase):
         with patch.dict(os.environ, {"JACKBOX_STEAM_DIR": "example-steam"}):
             self.assertEqual(m.steam_dir(), Path("example-steam"))
 
+    def test_ranked_servers_and_controllers(self):
+        rows = {
+            ("backend", "klucva", m.BACKENDS["klucva"], m.API_PATH, "api"): m.summarize([sample(404, 60, json=True)] * 3, "api"),
+            ("backend", "rujackbox", m.BACKENDS["rujackbox"], m.API_PATH, "api"): m.summarize([sample(404, 120, json=True)] * 3, "api"),
+            ("backend", "official", m.BACKENDS["official"], m.API_PATH, "api"): m.summarize([sample(0, ok=False)] * 3, "api"),
+            ("controller", "WI", m.CONTROLLERS["WI"], "/", "http"): m.summarize([sample(200, 90)] * 3, "http"),
+            ("controller", "RU", m.CONTROLLERS["RU"], "/", "http"): m.summarize([sample(200, 70)] * 3, "http"),
+            ("controller", "Official", m.CONTROLLERS["Official"], "/", "http"): m.summarize([sample(0, ok=False)] * 3, "http"),
+        }
+        report = m.report_json(rows)
+        self.assertEqual(report["best_server"]["id"], "klucva")
+        self.assertEqual(report["best_server"]["label"], "Клюква")
+        self.assertEqual(report["best_controller"]["id"], "WI")
+        self.assertEqual(report["ranked_servers"][0]["rank"], 1)
+        self.assertEqual(report["ranked_servers"][0]["id"], "klucva")
+        self.assertEqual(report["ranked_servers"][-1]["id"], "official")
+        self.assertEqual(report["ranked_controllers"][0]["id"], "RU")
+        self.assertTrue(report["ranked_controllers"][0]["compatible"])
+        self.assertEqual(report["ranked_controllers"][-1]["id"], "Official")
+
+    def test_updater_integrity_and_cli_self_update(self):
+        import hashlib
+        import zipfile
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
+        import updater
+
+        self.assertEqual(updater.parse_semver("v0.6.0"), (0, 6, 0))
+        self.assertEqual(updater.parse_semver("1.2.3"), (1, 2, 3))
+        with self.assertRaises(ValueError):
+            updater.parse_semver("bad-tag")
+        self.assertEqual(
+            updater.platform_asset_name("0.6.0", "launcher", system="Windows", machine="AMD64", frozen=True),
+            "jackbox-launcher-0.6.0-windows-x64.zip",
+        )
+        self.assertEqual(
+            updater.platform_asset_name("0.6.0", "cli", system="Linux", machine="x86_64", frozen=True),
+            "jackbox-desktop-0.6.0-linux-x64.zip",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            archive = tmp_path / "jackbox-desktop-0.7.0-linux-x64.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("jackboxctl", b"#!/bin/sh\necho 0.7.0\n")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sums_text = f"{digest}  {archive.name}\n"
+            sums_map = updater.parse_sha256sums(sums_text)
+            self.assertEqual(
+                updater.verify_file_integrity(archive, archive.name, sums_map, api_digest=f"sha256:{digest}"),
+                digest,
+            )
+            with self.assertRaises(RuntimeError):
+                updater.verify_file_integrity(archive, archive.name, {archive.name: "0" * 64})
+            with self.assertRaises(RuntimeError):
+                updater.verify_file_integrity(archive, archive.name, sums_map, api_digest="sha256:" + "f" * 64)
+
+            base_dl = "https://github.com/Basil-AS/jackbox_client/releases/download/v0.7.0/"
+            release_payload = {
+                "tag_name": "v0.7.0",
+                "draft": False,
+                "prerelease": False,
+                "html_url": "https://github.com/Basil-AS/jackbox_client/releases/tag/v0.7.0",
+                "body": "Release notes",
+                "assets": [
+                    {"name": archive.name, "browser_download_url": base_dl + archive.name, "size": archive.stat().st_size, "digest": f"sha256:{digest}"},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": base_dl + "SHA256SUMS.txt", "size": len(sums_text)},
+                    {"name": "SHA256SUMS.txt.sigstore.json", "browser_download_url": base_dl + "SHA256SUMS.txt.sigstore.json", "size": 2},
+                ],
+            }
+            info = updater.check_update(
+                "0.6.0", target="cli", fetch_json=lambda _u: release_payload,
+                system="Linux", machine="x86_64", frozen=True,
+            )
+            self.assertTrue(info["update_available"])
+            self.assertTrue(info["signed_bundle"])
+
+            # Untrusted URL must be rejected.
+            bad_payload = dict(release_payload, assets=[{"name": archive.name, "browser_download_url": "https://evil.invalid/x.zip"}])
+            with self.assertRaises(RuntimeError):
+                updater.check_update("0.6.0", target="cli", fetch_json=lambda _u: bad_payload, system="Linux", machine="x86_64", frozen=True)
+
+            # End-to-end frozen CLI self-update with local files.
+            fake_exe = tmp_path / "jackboxctl"
+            fake_exe.write_bytes(b"old-binary")
+
+            def fake_download(url, dest):
+                if url.endswith("SHA256SUMS.txt"):
+                    Path(dest).write_text(sums_text, encoding="utf-8")
+                elif url.endswith(".sigstore.json"):
+                    Path(dest).write_text("{}", encoding="utf-8")
+                else:
+                    Path(dest).write_bytes(archive.read_bytes())
+                return Path(dest)
+
+            with patch.object(updater.shutil, "which", return_value=None):
+                res = updater.apply_update(
+                    "0.6.0",
+                    target="cli",
+                    fetch_json=lambda _u: release_payload,
+                    downloader=fake_download,
+                    system="Linux",
+                    machine="x86_64",
+                    frozen=True,
+                    exe_path=fake_exe,
+                )
+            self.assertTrue(res["updated"])
+            self.assertEqual(res["version"], "0.7.0")
+            self.assertEqual(fake_exe.read_bytes(), b"#!/bin/sh\necho 0.7.0\n")
+
 def sample(code=200,t=10,ok=True,json=False):
     return {"ok":ok,"code":code,"ttfb":t,"dns":2,"tcp":3,"tls":4,"json":json,"type":"application/json" if json else "text/html","ip":"127.0.0.1"}
 def row(name,path,data):

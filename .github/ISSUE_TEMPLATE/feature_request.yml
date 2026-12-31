@@ -1,0 +1,31 @@
+name: Предложить улучшение
+description: Предложить новую функцию, поддержку сервера, контроллера или улучшение интерфейса
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает?
+      description: Опишите сценарий использования и текущие неудобства.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      description: Как должна выглядеть или работать функция?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Компонент
+      options:
+        - Графический лаунчер (ПК)
+        - Терминальная утилита (CLI)
+        - Android-приложение
+        - CI/CD и релизы
+        - Документация
+    validations:
+      required: true
