@@ -90,7 +90,7 @@ class _ServerToolsState extends State<ServerTools> {
       if(!mounted)return;
       final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>ContentDialog(
         title:Text(restore?'Откат параметров Steam':'Изменить параметры Steam'),
-        content:SizedBox(width:560,height:280,child:SingleChildScrollView(child:SelectableText(preview.stdout.toString()))),
+        content:SizedBox(width:560,height:280,child:SingleChildScrollView(child:Text(preview.stdout.toString()))),
         actions:[Button(child:const Text('Отмена'),onPressed:()=>Navigator.pop(ctx,false)),
           FilledButton(child:const Text('Применить'),onPressed:()=>Navigator.pop(ctx,true))]));
       if(confirmed==true){

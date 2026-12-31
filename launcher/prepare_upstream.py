@@ -93,15 +93,34 @@ replace("services/launcher/launchers/native_pack_launcher.dart",'''    String pa
 replace("main_release.dart","import 'package:sentry_flutter/sentry_flutter.dart';","")
 p=lib/"main_release.dart"; s=p.read_text(encoding="utf-8"); start=s.index("  await SentryFlutter.init(")
 p.write_text(s[:start]+"  runApp(MyApp());\n}\n",encoding="utf-8")
+p=lib/"main_beta.dart"
+s=p.read_text(encoding="utf-8").replace("import 'package:sentry_flutter/sentry_flutter.dart';","")
+start=s.index("  if (kDebugMode) {")
+p.write_text(s[:start]+"  runApp(FlavorBanner(color: Colors.orange, child: const MyApp()));\n}\n",encoding="utf-8")
 p=lib/"services/statistics/statistics_sender.dart"
 p.write_text("class StatisticsSender { static Future<void> sendOpenApp() async {} }\n",encoding="utf-8")
 p=lib/"services/audio/sfx_service.dart";s=p.read_text(encoding="utf-8")
 start=s.index("  Future<void> playSFX(")
-p.write_text(s[:start]+"  Future<void> playSFX(SFX sfx) async {}\n}\n",encoding="utf-8")
+s=s[:start]+"  Future<void> playSFX(SFX sfx) async {}\n}\n"
+s=s.replace("import 'package:audioplayers/audioplayers.dart';","")
+s=s.replace("  late AudioPlayer player = AudioPlayer();","")
+s=s.replace("    player.onPlayerComplete.listen((event) {\n      isCurrentlyPlaying = false;\n    });","")
+p.write_text(s,encoding="utf-8")
 p=upstream/"pubspec.yaml";s=p.read_text(encoding="utf-8")
 version=dict(line.split("=",1) for line in (here.parent/"version.properties").read_text().splitlines() if "=" in line)
 s=re.sub(r"(?m)^version: .+$", "version: "+version["versionName"]+"+"+version["versionCode"], s)
-p.write_text(s.replace("    - assets/audios/sfx/default/\n",""),encoding="utf-8")
+s=s.replace("    - assets/audios/sfx/default/\n","")
+s=re.sub(r"(?m)^  (sentry_flutter|audioplayers): .+\n","",s)
+p.write_text(s,encoding="utf-8")
+# The upstream macOS lock describes older plugin versions; regenerate from pinned Dart dependencies.
+(upstream/"macos/Podfile.lock").unlink(missing_ok=True)
+p=upstream/"macos/Podfile"
+s=p.read_text(encoding="utf-8").replace("platform :osx, '10.14'","platform :osx, '11.0'")
+p.write_text(s,encoding="utf-8")
+p=upstream/"macos/Runner.xcodeproj/project.pbxproj"
+s=p.read_text(encoding="utf-8")
+s=re.sub(r"MACOSX_DEPLOYMENT_TARGET = 10\.(?:13|14|15);","MACOSX_DEPLOYMENT_TARGET = 11.0;",s)
+p.write_text(s,encoding="utf-8")
 # Shared original controller mark, rasterized from the Android vector in the main project.
 with zipfile.ZipFile(here/"branding.zip") as archive:
     for name in archive.namelist():

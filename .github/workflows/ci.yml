@@ -125,6 +125,22 @@ jobs:
         shell: bash
         run: |
           python -c "import zipfile,pathlib; zipfile.ZipFile(next(pathlib.Path('launcher-input').glob('*.zip'))).extractall('launcher-cli')"
+      - name: Provide ZIP extraction on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            dir="$RUNNER_TEMP/jackbox-tools"
+            mkdir -p "$dir"
+            cat > "$dir/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          [[ "$#" == 5 && "$1" == '-q' && "$2" == '-o' && "$4" == '-d' ]]
+          python -m zipfile -e "$3" "$5"
+          EOF
+            chmod +x "$dir/unzip"
+            cygpath -w "$dir" >> "$GITHUB_PATH"
+          fi
       - uses: subosito/flutter-action@fd55f4c5af5b953cc57a2be44cb082c8f6635e8e # v2.21.0
         with:
           flutter-version: '3.35.1'
