@@ -34,8 +34,8 @@ CATALOG = [
          description="Мемные звуки, задания, новые режимы и оформление EarWax.",
          notes="Получите архив у авторов. Импорт ограничен папкой Earwax; общие файлы пака не заменяются.", managed=True),
     dict(id="cringe-boat", title="Корабль кринжа", pack="Party Pack 6", appid="1005300", game="Jokeboat",
-         language="RU", author="Translate Guardians", source="https://www.trgu.ru/cringe",
-         guide="https://www.trgu.ru/cringe", description="Переосмысление Joke Boat с русским юмором.",
+         language="RU", author="Translate Guardians", source="https://www.trgu.ru/node/jpp6",
+         guide="https://www.trgu.ru/node/jpp6", description="Переосмысление Joke Boat с русским юмором.",
          notes="18+. Импорт только файлов Jokeboat; следуйте инструкции автора, если нужны общие файлы пака.", managed=True),
     dict(id="imposters-drawn", title="Импостерс дравун", pack="Party Pack 8", appid="1552350", game="",
          language="RU", author="AE Studios", source="https://steamcommunity.com/sharedfiles/filedetails/?id=3032701863",
@@ -62,7 +62,7 @@ ALLOWED = {".json", ".xml", ".txt", ".csv", ".tsv", ".dat", ".bin", ".swf", ".js
            ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".dds",
            ".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".mp4", ".webm", ".flv",
            ".ttf", ".otf", ".woff", ".woff2", ".atlas", ".fnt", ".srt", ".vtt",
-           ".asset", ".bundle", ".pak", ".po", ".mo", ".lang", ".loc", ".plist", ".ini"}
+           ".jet", ".bank", ".usm", ".asset", ".bundle", ".pak", ".po", ".mo", ".lang", ".loc", ".plist", ".ini"}
 DEVICES = re.compile(r"^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
 DOCS = re.compile(r"^(?:readme|license|licence|changelog|credits|инструкция|прочти|описание)(?:[._ -].*|$)", re.I)
 
@@ -97,10 +97,20 @@ def linked(path):
 
 def check_target(item, target):
     target = Path(target).expanduser().absolute()
+    if linked(target):
+        raise ValueError("Выберите настоящий каталог или .app, не ссылку.")
+    if target.is_dir() and target.name.casefold() != item["game"].casefold():
+        resources = [target, target/"Contents"/"Resources"]
+        resources.extend(p/"Contents"/"Resources" for p in target.glob("*.app") if not linked(p))
+        candidates = [p for r in resources for p in (r/"games").glob("*")
+                      if p.name.casefold()==item["game"].casefold() and p.is_dir()]
+        if len(candidates)!=1:
+            raise ValueError("Не удалось однозначно определить папку игры в выбранном паке.")
+        target = candidates[0]
     if not target.is_dir() or target.name.casefold() != item["game"].casefold() or target.parent.name.casefold() != "games":
         raise ValueError("Выберите существующую папку games/" + item["game"] + " нужного издания.")
     # Do not silently follow symlinks/junctions within the target installation.
-    if linked(target) or linked(target.parent):
+    if any(linked(p) for p in (target,*target.parents)):
         raise ValueError("Ссылки и точки перенаправления в папке игры не поддерживаются.")
     target = target.resolve()
     if not any(p.is_file() for p in target.iterdir()) and not (target/"content").is_dir():
@@ -190,7 +200,7 @@ def inventory(state):
             item=entry(obj["mod"])
             path=Path(obj["target"])
             if not path.is_absolute() or state_dir(state,path)!=directory or obj["schema"]!=1: continue
-            if obj["phase"] not in ("installed","pending") or not isinstance(obj["files"],list): continue
+            if obj["phase"] not in ("installed","pending","disabled") or not isinstance(obj["files"],list): continue
             try:
                 check_target(item,path)
                 phase=obj["phase"]
@@ -245,12 +255,12 @@ def collect(source, target, staging):
                 continue
             indices=[i for i,p in enumerate(parts[:-1]) if p.casefold()==game]
             if scoped and not indices:
-                if DOCS.match(parts[-1]): continue
+                if len(parts)==1 and (DOCS.match(parts[-1]) or (game=="jokeboat" and parts[-1].casefold()=="cringboat.txt")): continue
                 raise ValueError("Архив меняет другие файлы пака. Выберите отдельную папку игры или следуйте инструкции автора.")
             if len(indices)>1:
                 raise ValueError("Неоднозначная вложенность папки игры.")
             rel_parts=parts[indices[0]+1:] if indices else parts
-            if not scoped and DOCS.match(rel_parts[-1]): continue
+            if not scoped and len(rel_parts)==1 and DOCS.match(rel_parts[-1]): continue
             if not scoped and any(p.casefold()=="games" for p in rel_parts):
                 raise ValueError("Не найдена требуемая папка игры в архиве.")
             rel="/".join(rel_parts)
@@ -260,6 +270,10 @@ def collect(source, target, staging):
             if key in seen: raise ValueError("Дублирование пути (включая регистр): "+rel)
             seen.add(key)
             dst=dest_path(target,rel)
+            if rel_parts[-1].casefold()=="jbg.config.jet":
+                # Windows/other-store configs contain platform, backend and storefront settings.
+                # Retain the game's own config; only the selected server tool may change it.
+                continue
             old=digest(dst)
             overlap |= old is not None
             staged=staging.joinpath(*rel_parts)
@@ -326,10 +340,10 @@ def exclusive(directory):
                 fcntl.flock(f.fileno(),fcntl.LOCK_UN)
 
 
-def verify_files(target, rows, pending=False):
+def verify_files(target, rows, pending=False, disabled=False):
     for row in rows:
         cur=digest(dest_path(target,row["path"]))
-        allowed=(row["before"],row["after"]) if pending else (row["after"],)
+        allowed=(row["before"],row["after"]) if pending else (row["before"] if disabled else row["after"],)
         if cur not in allowed:
             raise ValueError("Файл изменён после установки; автоматическое восстановление остановлено: "+row["path"])
 
@@ -352,6 +366,7 @@ def rollback(directory,target,obj):
             atomic_copy(directory/"backup"/row["path"],dst,row["mode"])
     (directory/"journal.json").unlink()
     shutil.rmtree(directory/"backup",ignore_errors=True)
+    shutil.rmtree(directory/"cache",ignore_errors=True)
 
 
 def install(mod_id,target,source,state,plan):
@@ -392,13 +407,13 @@ def install(mod_id,target,source,state,plan):
 def status(mod_id,target,state):
     target=check_target(entry(mod_id),target)
     obj=get_journal(state,target)
-    if not obj: return dict(status="not_managed",mod=None,files=0)
+    if not obj: return dict(status="not_managed",mod=None,files=0,target=str(target))
     try:
-        verify_files(target,obj["files"],pending=obj["phase"]!="installed")
+        verify_files(target,obj["files"],pending=obj["phase"]=="pending",disabled=obj["phase"]=="disabled")
         result=obj["phase"]
     except ValueError:
         result="changed"
-    return dict(status=result,mod=obj["mod"],files=len(obj["files"]))
+    return dict(status=result,mod=obj["mod"],files=len(obj["files"]),target=str(target))
 
 
 def restore(mod_id,target,state):
@@ -409,7 +424,52 @@ def restore(mod_id,target,state):
         if not obj: raise ValueError("Нет резервной копии для этой папки.")
         if obj["mod"]!=mod_id: raise ValueError("Эта папка управляется другим модом.")
         # Installed files must match the installed hashes before restoring.
-        verify_files(target,obj["files"],pending=obj["phase"]!="installed")
+        verify_files(target,obj["files"],pending=obj["phase"]=="pending",disabled=obj["phase"]=="disabled")
         obj["phase"]="pending";write_json(directory/"journal.json",obj)
         rollback(directory,target,obj)
         return dict(status="restored",mod=mod_id)
+
+
+def toggle(mod_id,target,state,enable):
+    """Switch between the imported mod and the exact pre-import files."""
+    target=check_target(entry(mod_id),target)
+    directory=state_dir(state,target)
+    with exclusive(directory):
+        obj=get_journal(state,target)
+        required="disabled" if enable else "installed"
+        if not obj or obj["mod"]!=mod_id or obj["phase"]!=required:
+            raise ValueError("Невозможно переключить мод в текущем состоянии.")
+        rows=obj["files"]
+        verify_files(target,rows,disabled=enable)
+        cache=directory/"cache"
+        if not enable:
+            # Cache mod bytes before touching the current installation.
+            if cache.exists(): shutil.rmtree(cache)
+            cache.mkdir()
+        for row in rows:
+            rel=row["path"]
+            backup=directory/"backup"/rel
+            cached=cache/rel
+            if row["before"] is not None and digest(backup)!=row["before"]:
+                raise ValueError("Резервная копия повреждена: "+rel)
+            if not enable:
+                cached.parent.mkdir(parents=True,exist_ok=True)
+                atomic_copy(dest_path(target,rel),cached)
+            if digest(cached)!=row["after"]:
+                raise ValueError("Кэш мода повреждён: "+rel)
+        obj["phase"]="pending"
+        write_json(directory/"journal.json",obj)
+        for row in rows:
+            rel=row["path"]; dst=dest_path(target,rel)
+            if digest(dst)!=(row["before"] if enable else row["after"]):
+                raise ValueError("Файл изменился при переключении; доступно восстановление из журнала.")
+            if enable:
+                atomic_copy(cache/rel,dst,row["mode"] if row["mode"] is not None else 0o644)
+            elif row["before"] is None:
+                dst.unlink()
+            else:
+                atomic_copy(directory/"backup"/rel,dst,row["mode"])
+        verify_files(target,rows,disabled=not enable)
+        obj["phase"]="installed" if enable else "disabled"
+        write_json(directory/"journal.json",obj)
+        return dict(status=obj["phase"],mod=mod_id,files=len(rows),target=str(target))

@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -117,6 +118,11 @@ class _ServerToolsState extends State<ServerTools> {
   List<dynamic> rows = [];
   List<Map<String, dynamic>> packs = [];
   int selectedPack = 0;
+  Map<String, dynamic>? steamState;
+  String? steamError;
+  String? nativeRoot;
+  Map<String, dynamic>? nativeState;
+  String? nativeError;
   bool busy = false;
   bool showAdvanced = false;
 
@@ -148,6 +154,109 @@ class _ServerToolsState extends State<ServerTools> {
         });
       }
     } catch (_) {}
+    await refreshSteam();
+    final prefs = await SharedPreferences.getInstance();
+    nativeRoot = prefs.getString('jackbox_native_root');
+    if (nativeRoot != null) await refreshNative();
+  }
+
+  String get steamMode => mode == 'default' ? 'official' : mode;
+  String get nativeMode => mode == 'auto' ? 'official' : steamMode;
+
+  Future<void> refreshSteam() async {
+    final requested = steamMode;
+    try {
+      final result = await run(['steam-status', requested]);
+      if (result.exitCode != 0) throw StateError(result.stderr.toString());
+      final value = Map<String, dynamic>.from(jsonDecode(result.stdout as String) as Map);
+      if (mounted && requested == steamMode) setState(() {steamState = value; steamError = null;});
+    } catch (e) {
+      if (mounted && requested == steamMode) setState(() {steamState = null; steamError = e.toString();});
+    }
+  }
+
+  Future<void> refreshNative() async {
+    final root = nativeRoot;
+    if (root == null) return;
+    final requested = nativeMode;
+    try {
+      final result = await run(['native','status','--target',root,'--mode',requested]);
+      if (result.exitCode != 0) throw StateError(result.stderr.toString());
+      final value = Map<String,dynamic>.from(jsonDecode(result.stdout as String) as Map);
+      if(mounted && nativeRoot==root && nativeMode==requested) setState((){nativeState=value;nativeError=null;});
+    } catch(e) {
+      if(mounted && nativeRoot==root && nativeMode==requested) setState((){nativeState=null;nativeError=e.toString();});
+    }
+  }
+
+  Future<void> pickNative() async {
+    final path = await FilePicker.platform.getDirectoryPath(dialogTitle:'Папка игры или .app');
+    if (!mounted || path == null) return;
+    setState((){nativeRoot=path;nativeState=null;nativeError=null;});
+    await (await SharedPreferences.getInstance()).setString('jackbox_native_root',path);
+    await refreshNative();
+  }
+
+  Future<void> applyNative(bool restore) async {
+    final root=nativeRoot;
+    if(root==null || (!restore && (mode=='auto'||mode=='default')))return;
+    setState(()=>busy=true);
+    try {
+      final args=['--target',root,'--mode',nativeMode];
+      final preview=await run(['native',restore?'plan-restore':'plan',...args]);
+      if(preview.exitCode!=0) throw StateError(preview.stderr.toString());
+      final plan=Map<String,dynamic>.from(jsonDecode(preview.stdout as String) as Map);
+      if(!mounted)return;
+      final rows=(plan['games'] as List);
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>ContentDialog(
+        title:Text(restore?'Откат конфигураций':'Изменить конфигурации игр'),
+        content:SizedBox(width:560,height:260,child:SingleChildScrollView(child:Column(
+          crossAxisAlignment:CrossAxisAlignment.start,children:[
+            const Text('Закройте игры. Будут изменены только jbg.config.jet; резервная копия сохранится. Изменение ресурсов .app может нарушить подпись приложения.'),
+            const SizedBox(height:8),
+            ...rows.map((r)=>Text("${r['game']}: ${r['before']} → ${r['after']}")),
+          ]))),
+        actions:[Button(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Игры закрыты · применить'))]));
+      if(yes==true){
+        final result=await run(['native',restore?'restore':'apply',...args,'--plan',plan['plan'] as String]);
+        if(result.exitCode!=0)throw StateError(result.stderr.toString());
+        if(mounted)setState(()=>status='Конфигурации игр проверены и сохранены.');
+      }
+    } catch(e){if(mounted)setState(()=>status='Ошибка изменения конфигураций: $e');}
+    finally{await refreshNative();if(mounted)setState(()=>busy=false);}
+  }
+
+  Widget configurationCard() {
+    final games=(steamState?['games'] as List? ?? []);
+    final nativeGames=(nativeState?['games'] as List? ?? []);
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      const Text('Фактические настройки игр',style:TextStyle(fontSize:19,fontWeight:FontWeight.w600)),
+      Text('Выбор сервера в лаунчере не изменяет Steam автоматически.'),
+      const SizedBox(height:8),
+      Text(steamState==null?'Steam: ${steamError==null?'проверяем…':'не удалось прочитать'}':
+        "Steam: ${steamState!['configured']} из ${steamState!['total']} паков соответствуют выбранному режиму"),
+      if(steamError!=null)Text(steamError!,maxLines:2,overflow:TextOverflow.ellipsis),
+      ...games.map((r)=>Text("${r['configured']==true?'✓':'○'} ${r['name']} · ${r['actual']}${r['changed']==true?' · изменено вне лаунчера':''}")),
+      const SizedBox(height:8),
+      Wrap(spacing:8,runSpacing:8,children:[
+        FilledButton(onPressed:busy?null:()=>applySteam(false,all:true),child:const Text('Применить ко всем Steam')),
+        Button(onPressed:busy?null:refreshSteam,child:const Text('Перепроверить Steam')),
+        Button(onPressed:busy?null:()=>applySteam(true,all:true),child:const Text('Откатить Steam')),
+      ]),
+      const SizedBox(height:12),
+      const Text('Нативные игры / macOS .app',style:TextStyle(fontWeight:FontWeight.w600)),
+      Text(nativeRoot??'Выберите папку установленного пака или пакет приложения.',maxLines:2,overflow:TextOverflow.ellipsis),
+      if(nativeState!=null)Text("Конфигурации: ${nativeState!['configured']} из ${nativeState!['total']}"),
+      if(nativeError!=null)Text(nativeError!,maxLines:2,overflow:TextOverflow.ellipsis),
+      ...nativeGames.map((r)=>Text("${r['configured']==true?'✓':'○'} ${r['game']} · ${r['actual']}")),
+      const SizedBox(height:6),
+      Wrap(spacing:8,runSpacing:8,children:[
+        Button(onPressed:busy?null:pickNative,child:const Text('Выбрать пак / .app')),
+        FilledButton(onPressed:busy||nativeRoot==null||mode=='auto'||mode=='default'?null:()=>applyNative(false),child:const Text('Применить к играм')),
+        Button(onPressed:busy||nativeRoot==null?null:()=>applyNative(true),child:const Text('Откатить')),
+      ])
+    ]);
   }
 
   void _parseScanResult(Map<String, dynamic> parsed) {
@@ -261,9 +370,12 @@ class _ServerToolsState extends State<ServerTools> {
     if (mounted) {
       setState(() {
         mode = target;
-        status = 'Выбран сервер для запуска игр: ${ServerBridge.labels[target]}.';
+        status = 'Выбран сервер для запуска игр: ${ServerBridge.labels[target]}. Steam ещё не изменён.';
+        steamState=null; nativeState=null;
       });
     }
+    await refreshSteam();
+    await refreshNative();
   }
 
   Future<void> selectControllerByName(String name) async {
@@ -282,14 +394,14 @@ class _ServerToolsState extends State<ServerTools> {
     if (mounted && !ok) setState(() => status = 'Не удалось открыть https://$host/.');
   }
 
-  Future<void> applySteam(bool restore) async {
+  Future<void> applySteam(bool restore,{bool all=false}) async {
     setState(() {
       busy = true;
       status = 'Готовим предварительный просмотр…';
     });
     final args = <String>[
       ...(restore ? ['restore'] : ['set', mode == 'default' ? 'official' : mode]),
-      if (selectedPack != 0) ...['--pack', selectedPack.toString()],
+      if (!all && selectedPack != 0) ...['--pack', selectedPack.toString()],
     ];
     try {
       final preview = await run([...args, '--dry-run']);
@@ -325,10 +437,8 @@ class _ServerToolsState extends State<ServerTools> {
       if (confirmed == true) {
         final result = await run(args);
         if (result.exitCode != 0) throw StateError(result.stderr.toString());
-        await ServerBridge.setMode('default');
         if (mounted) {
           setState(() {
-            mode = 'default';
             status = 'Готово. ${result.stdout.toString().trim()}';
           });
         }
@@ -338,6 +448,7 @@ class _ServerToolsState extends State<ServerTools> {
     } catch (error) {
       if (mounted) setState(() => status = 'Ошибка: $error');
     } finally {
+      await refreshSteam();
       if (mounted) setState(() => busy = false);
     }
   }
@@ -775,6 +886,8 @@ class _ServerToolsState extends State<ServerTools> {
                 ),
               ],
               const SizedBox(height: 12),
+              configurationCard(),
+              const SizedBox(height: 12),
               Button(
                 onPressed: () => setState(() => showAdvanced = !showAdvanced),
                 child: Text(showAdvanced ? 'Скрыть дополнительно ▲' : 'Дополнительно (Steam, комната, режим) ▾'),
@@ -815,7 +928,7 @@ class _ServerToolsState extends State<ServerTools> {
                             ...packs.map(
                               (p) => ComboBoxItem(
                                 value: p['number'] as int,
-                                child: Text('Party Pack ${p['number']}'),
+                                child: Text(p['name'].toString()),
                               ),
                             ),
                           ],

@@ -66,16 +66,19 @@ class DesktopTests(unittest.TestCase):
             with patch.object(m,"steam_closed"):
                 m.apply("klucva",arg)
                 assert config.read_text()==VDF
+                assert m.steam_status("klucva")["configured"]==0
                 arg.dry_run=False
                 m.apply("klucva",arg)
                 assert get(config.read_text(),"434170") == '-foo "hello world" -jbg.config serverUrl=jb-ecast.klucva.ru'
                 assert get(config.read_text(),"1005300") == '-jbg.config serverUrl=jb-ecast.klucva.ru'
                 assert get(config.read_text(),"1552350") == '-jbg.config serverUrl=jb-ecast.klucva.ru'
+                assert m.steam_status("klucva")["configured"]==3
                 assert get(config.read_text(),"999") == '-other'
                 arg.pack=[3]
                 m.apply("auto",arg)
                 assert "_wrap %command%" in get(config.read_text(),"434170")
                 assert "serverUrl=jb-ecast" not in get(config.read_text(),"434170")
+                assert m.steam_status("auto")["configured"]==1
                 assert get(config.read_text(),"1005300") == '-jbg.config serverUrl=jb-ecast.klucva.ru'
                 arg.pack=None
                 m.apply(None,arg,restore=True)
@@ -88,6 +91,7 @@ class DesktopTests(unittest.TestCase):
                 m.apply("klucva",arg)
                 text=m.edit(config.read_text(),m.APPS_PATH+("434170","LaunchOptions"),"external-change")
                 config.write_text(text)
+                assert m.steam_status("klucva")["configured"]==2
                 try: m.apply("rujackbox",arg)
                 except ValueError: pass
                 else: raise AssertionError("override conflict")

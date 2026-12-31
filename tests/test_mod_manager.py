@@ -134,5 +134,39 @@ class ModManagerTests(unittest.TestCase):
         m.restore(self.mod,self.target,self.state)
         self.assertEqual(m.inventory(self.state),[])
 
+    def test_toggle_keeps_exact_original(self):
+        self.install()
+        m.toggle(self.mod,self.target,self.state,False)
+        self.assertEqual(m.status(self.mod,self.target,self.state)["status"],"disabled")
+        self.assertEqual(self.original.read_bytes(),b"synthetic translated original")
+        self.assertFalse(self.added.exists())
+        m.toggle(self.mod,self.target,self.state,True)
+        self.assertEqual(self.original.read_bytes(),b"synthetic replacement")
+        self.assertTrue(self.added.exists())
+        m.toggle(self.mod,self.target,self.state,False)
+        m.restore(self.mod,self.target,self.state)
+        self.assertEqual(m.inventory(self.state),[])
+
+    def test_mac_bundle_windows_mod_and_config_preserved(self):
+        bundle=self.root/"Example.app"
+        game=bundle/"Contents/Resources/games/Jokeboat"
+        game.mkdir(parents=True)
+        config=game/"jbg.config.jet"
+        config.write_bytes(b'{"env":"mac","serverUrl":"example.invalid"}')
+        (game/"content.jet").write_bytes(b"old")
+        with zipfile.ZipFile(self.source,"w") as z:
+            z.writestr("Cringboat.txt",b"instructions")
+            z.writestr("games/Jokeboat/jbg.config.jet",b'{"env":"pc"}')
+            z.writestr("games/Jokeboat/content.jet",b"new")
+            z.writestr("games/Jokeboat/sound.bank",b"data")
+            z.writestr("games/Jokeboat/movie.usm",b"data")
+        plan=m.preview("cringe-boat",bundle,self.source,self.state)
+        self.assertEqual(plan["files"],3)
+        m.install("cringe-boat",bundle,self.source,self.state,plan["plan"])
+        self.assertEqual(config.read_bytes(),b'{"env":"mac","serverUrl":"example.invalid"}')
+        self.assertEqual((game/"content.jet").read_bytes(),b"new")
+        m.restore("cringe-boat",bundle,self.state)
+        self.assertEqual((game/"content.jet").read_bytes(),b"old")
+
     def test_catalog_only_rejected(self):
         with self.assertRaises(ValueError): m.entry("forsen")

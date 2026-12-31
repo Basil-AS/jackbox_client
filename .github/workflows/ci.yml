@@ -36,7 +36,7 @@ jobs:
       - name: Build standalone CLI
         run: |
           python -m pip install 'pyinstaller==6.11.1'
-          python -m PyInstaller --clean --noconfirm --onefile --name jackboxctl --distpath build-binary --hidden-import mod_manager --hidden-import updater --add-data "version.properties:." desktop/jackboxctl.py
+          python -m PyInstaller --clean --noconfirm --onefile --name jackboxctl --distpath build-binary --hidden-import mod_manager --hidden-import native_servers --hidden-import updater --add-data "version.properties:." desktop/jackboxctl.py
       - name: Smoke-test packaged executable
         shell: bash
         run: |
@@ -289,7 +289,7 @@ jobs:
           for platform in windows-x64 macos-arm64 macos-x64 source; do
             test -s "dist/jackbox-launcher-$VERSION-$platform.zip"
           done
-          zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/mod_manager.py desktop/updater.py docs/mods.md desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
+          zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/mod_manager.py desktop/native_servers.py desktop/updater.py docs/mods.md desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
           cd dist
           sha256sum *.apk *.zip *.spdx.json ANDROID-CERTIFICATE.txt > SHA256SUMS.txt
       - name: Install Cosign

@@ -300,7 +300,7 @@ public final class MainActivity extends Activity {
         joinButton.setText(joining?"Проверяем комнату…":code!=null&&!nick.isEmpty()?"Войти в игру":"Открыть контроллер");
         roomHint.setTextColor(invalid?warn:muted);
         roomHint.setText(invalid?"Нужны 4 латинские буквы.":code!=null&&!nick.isEmpty()?
-            roomBackend==null?"Код и ник будут подготовлены для входа.":Compatibility.status(roomBackend.id,chosen)==Compatibility.Status.DECLARED?
+            roomBackend==null?"Выберите сервер комнаты для автоматического входа.":Compatibility.status(roomBackend.id,chosen)==Compatibility.Status.DECLARED?
             "Проверим код на выбранном сервере перед входом.":"Совместимость пары требует ручной проверки.":
             "Можно открыть контроллер без кода и ника.");
     }
@@ -586,6 +586,19 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть вручную",(d,w)->launchUnchecked(controller,backend)).show();return;
         }
         String code=RoomInput.code(roomCode.getText().toString()),nick=nickname.getText().toString().trim();
+        if(code!=null&&!nick.isEmpty()&&backend==null){
+            List<Endpoint> candidates=new ArrayList<>();
+            for(Endpoint e:Endpoint.catalog())if(e.kind==Endpoint.Kind.BACKEND&&Compatibility.status(e.id,controller)==Compatibility.Status.DECLARED)candidates.add(e);
+            String[] options=new String[candidates.size()+1];
+            for(int i=0;i<candidates.size();i++)options[i]=candidates.get(i).name;
+            options[candidates.size()]="Не знаю · заполнить без проверки";
+            new AlertDialog.Builder(this).setTitle("На каком сервере создана комната?")
+                .setItems(options,(dialog,index)->{
+                    if(index==candidates.size()){launchPrepared(controller,null,code,nick,false);return;}
+                    Endpoint selected=candidates.get(index);setConnection(controller,selected);launch(controller,selected);
+                }).setNegativeButton("Отмена",null).show();
+            return;
+        }
         if(code!=null&&!nick.isEmpty()&&backend!=null&&Compatibility.status(backend.id,controller)==Compatibility.Status.DECLARED){
             joining=true;int attempt=++joinAttempt;refreshConnection();
             AlertDialog progress=new AlertDialog.Builder(this).setTitle("Вход в "+code)
@@ -599,7 +612,10 @@ public final class MainActivity extends Activity {
                     if(isFinishing()||isDestroyed()||attempt!=joinAttempt){progress.dismiss();return;}
                     progress.dismiss();joining=false;refreshConnection();
                     if(!foreground)return;
-                    if(result.confirmed){launchPrepared(controller,backend,code,nick,true);}
+                    if(result.confirmed){
+                        if(!result.game.isEmpty())Toast.makeText(this,"Комната найдена · "+result.game,Toast.LENGTH_LONG).show();
+                        launchPrepared(controller,backend,code,nick,true);
+                    }
                     else new AlertDialog.Builder(this).setTitle("Комната не подтверждена")
                         .setMessage(result.message).setNegativeButton("Отмена",null)
                         .setPositiveButton("Открыть контроллер",(a2,b2)->launchPrepared(controller,backend,code,nick,false)).show();

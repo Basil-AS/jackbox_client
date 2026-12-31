@@ -16,6 +16,11 @@ import static org.junit.Assert.*;
 /** Offline fixture: the recovery policy must not request a reload after a document was exposed. */
 @RunWith(AndroidJUnit4.class)
 public class LocalWebViewTest {
+    @Test public void gameMetadataUsesOnlySafeTag() throws Exception {
+        assertEquals("Смертельная вечеринка 2",RoomLookup.gameName(new org.json.JSONObject("{\"appTag\":\"TriviaDeath2\"}")));
+        assertEquals("UnknownTag",RoomLookup.gameName(new org.json.JSONObject("{\"appTag\":\"UnknownTag\"}")));
+        assertEquals("",RoomLookup.gameName(new org.json.JSONObject("{\"appTag\":\"<script>\"}")));
+    }
     @Test public void visibleFormAndCanvasRemainWithoutReload() throws Exception {
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         MainActivity activity=(MainActivity)inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -48,11 +53,15 @@ public class LocalWebViewTest {
             inst.runOnMainSync(()->{
                 WebView web=new WebView(activity);ref.set(web);activity.setContentView(web);web.getSettings().setJavaScriptEnabled(true);
                 web.setWebViewClient(new WebViewClient(){@Override public void onPageFinished(WebView v,String url){loaded.countDown();}});
-                web.loadDataWithBaseURL("https://jackbox.fun/","<!doctype html><meta charset=utf-8><form><input id='roomcode' maxlength='4'><input id='nickname'><button type='button' onclick='window.clicks=(window.clicks||0)+1'>Play</button></form>","text/html","UTF-8",null);
+                web.loadDataWithBaseURL("https://jackbox.fun/","<!doctype html><meta charset=utf-8><div id='app'></div>","text/html","UTF-8",null);
             });
             assertTrue(loaded.await(15,TimeUnit.SECONDS));
             WebView web=ref.get();
             String script=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("wi"),"ABCD","Sample",true);
+            assertEquals("\"waiting\"",evaluate(inst,web,script));
+            evaluate(inst,web,"document.getElementById('app').innerHTML=\"<div><input id='roomcode' maxlength='4' placeholder='Room Code'></div><div><input id='nickname' placeholder='Your Name'></div><button type='button' onclick='window.clicks=(window.clicks||0)+1'>Play</button>\"");
+            assertEquals("\"waiting\"",evaluate(inst,web,script));
+            assertEquals("\"submitted\"",evaluate(inst,web,script));
             assertEquals("\"submitted\"",evaluate(inst,web,script));
             assertEquals("true",evaluate(inst,web,"window.clicks===1 && document.getElementById('roomcode').value==='ABCD' && document.getElementById('nickname').value==='Sample'"));
             String foreign=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("ru"),"EFGH","Other",true);
