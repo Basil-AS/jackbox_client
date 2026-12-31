@@ -107,6 +107,11 @@ class DesktopTests(unittest.TestCase):
         print("PASS backend ranking/failover and root-only warning")
         assert m.select_backend(rows, require_api=True)[0] is None
 
+    def test_release_version_and_frozen_wrapper(self):
+        self.assertRegex(m.VERSION, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", "/example/jackboxctl"):
+            self.assertEqual(m.desired_options("auto", "--test"), '"/example/jackboxctl" _wrap %command% --test')
+
     def test_platform_override(self):
         with patch.dict(os.environ, {"JACKBOX_STEAM_DIR": "example-steam"}):
             self.assertEqual(m.steam_dir(), Path("example-steam"))

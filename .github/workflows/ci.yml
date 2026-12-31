@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: '1'
@@ -33,6 +33,23 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_*.py' -v
       - run: python desktop/jackboxctl.py --help
       - run: python desktop/jackboxctl.py --version
+      - name: Build standalone CLI
+        run: |
+          python -m pip install 'pyinstaller==6.11.1'
+          python -m PyInstaller --clean --noconfirm --onefile --name jackboxctl --distpath build-binary --add-data "version.properties:." desktop/jackboxctl.py
+      - name: Smoke-test packaged executable
+        shell: bash
+        run: |
+          executable=build-binary/jackboxctl
+          if [[ "$RUNNER_OS" == 'Windows' ]]; then executable+='.exe'; fi
+          "$executable" --help
+          test "$("$executable" --version | tr -d '\r')" = "$(sed -n 's/^versionName=//p' version.properties)"
+      - run: python scripts/package-desktop.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
 
   android:
     name: Android build and tests
@@ -55,9 +72,22 @@ jobs:
         run: sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
       - run: bash scripts/test-core.sh
       - run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run offline Android instrumented tests
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: android-preview
+          name: android-debug-ci
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -101,7 +131,7 @@ jobs:
         run: |
           echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
           sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
-      - name: Build signed APK or preview
+      - name: Build signed release APK
         if: steps.version.outputs.publish == 'true'
         id: build
         env:
@@ -110,48 +140,58 @@ jobs:
           JACKBOX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           JACKBOX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ steps.version.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          if [[ -n "$KEYSTORE_B64" || -n "$JACKBOX_STORE_PASSWORD" || -n "$JACKBOX_KEY_ALIAS" || -n "$JACKBOX_KEY_PASSWORD" ]]; then
-            if [[ -z "$KEYSTORE_B64" || -z "$JACKBOX_STORE_PASSWORD" || -z "$JACKBOX_KEY_ALIAS" || -z "$JACKBOX_KEY_PASSWORD" ]]; then
-              echo 'All four Android signing secrets are required.' >&2
-              exit 1
-            fi
-            export JACKBOX_KEYSTORE="$RUNNER_TEMP/jackbox-release.jks"
-            umask 077
-            trap 'rm -f "$JACKBOX_KEYSTORE"' EXIT
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$JACKBOX_KEYSTORE"
-            unset KEYSTORE_B64
-            ./gradlew --no-daemon :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk "dist/jackbox-check-$VERSION.apk"
-            echo 'preview=false' >> "$GITHUB_OUTPUT"
-          else
-            ./gradlew --no-daemon :app:assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/jackbox-check-$VERSION-preview.apk"
-            echo 'preview=true' >> "$GITHUB_OUTPUT"
+          if [[ -z "$KEYSTORE_B64" || -z "$JACKBOX_STORE_PASSWORD" || -z "$JACKBOX_KEY_ALIAS" || -z "$JACKBOX_KEY_PASSWORD" ]]; then
+            echo '::error::Stable Android releases require a permanent keystore and all four signing secrets. See docs/releasing.md.'
+            exit 1
           fi
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs dist/*.apk
+          export JACKBOX_KEYSTORE="$RUNNER_TEMP/jackbox-release.jks"
+          umask 077
+          trap 'rm -f "$JACKBOX_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$JACKBOX_KEYSTORE"
+          unset KEYSTORE_B64
+          ./gradlew --no-daemon :app:assembleRelease :app:lintRelease
+          cp app/build/outputs/apk/release/app-release.apk "dist/jackbox-check-$VERSION.apk"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --verbose --print-certs "dist/jackbox-check-$VERSION.apk"
+          "$signer" verify --print-certs "dist/jackbox-check-$VERSION.apk" | grep 'certificate SHA-256 digest:' > dist/ANDROID-CERTIFICATE.txt
+          # Compare the certificate against the previous signed stable publication, if one exists.
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false)][0].tagName // empty')"
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern ANDROID-CERTIFICATE.txt --dir "$RUNNER_TEMP"
+            cmp "$RUNNER_TEMP/ANDROID-CERTIFICATE.txt" dist/ANDROID-CERTIFICATE.txt
+          fi
+      - name: Download platform packages
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
       - name: Package desktop and checksums
         if: steps.version.outputs.publish == 'true'
         env:
           VERSION: ${{ steps.version.outputs.name }}
         run: |
-          zip -r "dist/jackbox-desktop-$VERSION.zip" desktop/jackboxctl.py desktop/check-windows.cmd desktop/check-macos.command README.md LICENSE assets/get-github.svg assets/get-obtainium.svg
+          set -euo pipefail
+          for platform in windows-x64 macos-arm64 macos-x64 linux-x64; do
+            test -s "dist/jackbox-desktop-$VERSION-$platform.zip"
+          done
+          zip -r "dist/jackbox-desktop-$VERSION-source.zip" desktop/jackboxctl.py desktop/check-windows.cmd desktop/check-macos.command desktop/check-linux.sh README.md LICENSE CHANGELOG.md version.properties assets/badge_github.png assets/badge_obtainium.png assets/README.md
           cd dist
-          sha256sum *.apk *.zip > SHA256SUMS.txt
-      - name: Publish
+          sha256sum *.apk *.zip ANDROID-CERTIFICATE.txt > SHA256SUMS.txt
+      - name: Publish stable release
         if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
-          PREVIEW: ${{ steps.build.outputs.preview }}
         run: |
           set -euo pipefail
-          flags=()
-          note='Android APK and desktop scripts. Verify the SHA256SUMS.txt file before installation.'
-          if [[ "$PREVIEW" == 'true' ]]; then
-            flags+=(--prerelease)
-            note='Preview APK with a CI debug signature. A later preview may require uninstalling the previous preview. Desktop scripts are included.'
-          fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jackbox Client $VERSION" --notes "$note" "${flags[@]}" dist/*
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v version="$VERSION" '$0 == "## " version {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > "$notes"
+          test -s "$notes"
+          printf '\nAndroid: release APK with permanent signing key. Desktop: standalone executables and source ZIP. Verify SHA256SUMS.txt before installation. Android signing certificate: ANDROID-CERTIFICATE.txt.\n' >> "$notes"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jackbox Client $VERSION" --notes-file "$notes" --latest dist/*

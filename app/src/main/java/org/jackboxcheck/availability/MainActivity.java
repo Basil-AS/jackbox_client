@@ -27,6 +27,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.*;
+import android.text.InputFilter;
+import android.text.InputType;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
 import org.jackboxcheck.availability.core.*;
 import java.util.HashSet;
 import java.util.Locale;
@@ -40,6 +44,11 @@ public final class MainActivity extends Activity {
     private int page;
     private Endpoint chosen;
     private Endpoint roomBackend;
+    private EditText roomCode,nickname;
+    private String pendingCode="",pendingNick="";
+    private boolean rememberNick;
+    private Switch rememberNickSwitch;
+    private RecentSessions history;
     private SharedPreferences preferences;
     private ConnectivityManager manager;
     private ConnectivityManager.NetworkCallback monitor;
@@ -58,6 +67,14 @@ public final class MainActivity extends Activity {
         preferences=getSharedPreferences("play_settings",MODE_PRIVATE);
         chosen=ControllerPolicy.byId(preferences.getString("controller","wi"));
         if(chosen==null)chosen=ControllerPolicy.byId("wi");
+        history=new RecentSessions(this);
+        rememberNick=preferences.getBoolean("remember_nick",true);
+        if(rememberNick)pendingNick=preferences.getString("nickname","");
+        if(state!=null){
+            pendingCode=state.getString("room_code","");
+            pendingNick=state.getString("nickname",pendingNick);
+            roomBackend=Compatibility.backend(state.getString("backend"));
+        }
         bg=color(R.color.background); surface=color(R.color.surface); text=color(R.color.text);
         muted=color(R.color.muted); primary=color(R.color.primary); onPrimary=color(R.color.on_primary);
         good=color(R.color.good); warn=color(R.color.warn); bad=color(R.color.bad); line=color(R.color.line);
@@ -128,12 +145,17 @@ public final class MainActivity extends Activity {
         gap(root,5);
         showPage(state==null?0:state.getInt("page",0));
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("page",page);}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("page",page);out.putString("room_code",roomCode.getText().toString());
+        out.putString("nickname",nickname.getText().toString());
+        if(roomBackend!=null)out.putString("backend",roomBackend.id);
+    }
     @Override protected void onStart() {
         super.onStart();
+        if(rememberNick && nickname!=null && !preferences.getString("nickname","").equals(nickname.getText().toString()))
+            nickname.setText(preferences.getString("nickname",""));
         Endpoint latest=ControllerPolicy.byId(preferences.getString("controller","wi"));
         if(latest!=null && !latest.id.equals(chosen.id)){
-            chosen=latest;
+            chosen=latest;pendingCode=roomCode.getText().toString();pendingNick=nickname.getText().toString();
             int index=root.indexOfChild(playPanel);root.removeView(playPanel);
             playPanel=makePlayPanel();root.addView(playPanel,index,new LinearLayout.LayoutParams(-1,0,1));showPage(page);
         }
@@ -169,7 +191,7 @@ public final class MainActivity extends Activity {
         ScrollView panel=new ScrollView(this);LinkedPanel body=new LinkedPanel(this);panel.addView(body);
         LinearLayout card=card(body);
         card.addView(label("Подключиться к игре",22,text,true));gap(card,6);
-        card.addView(label("Выберите контроллер. Код комнаты и ник вводятся на его странице.",14,muted,false));gap(card,12);
+        card.addView(label("Выберите контроллер и подготовьте вход.",14,muted,false));gap(card,8);
         RadioGroup language=new RadioGroup(this);language.setOrientation(RadioGroup.HORIZONTAL);
         RadioButton ru=new RadioButton(this);ru.setText("На русском");ru.setId(View.generateViewId());ru.setTextColor(text);
         RadioButton official=new RadioButton(this);official.setText("Официальный");official.setId(View.generateViewId());official.setTextColor(text);
@@ -212,13 +234,122 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> parent){roomBackend=null;}
         });
         card.addView(label("Это выбор для рекомендаций, а не изменение настройки сайта. При необходимости задайте сервер на самом контроллере.",12,muted,false));gap(card,8);
-        Button play=button("Играть",true);play.setOnClickListener(v->launch(chosen,roomBackend));card.addView(play,new LinearLayout.LayoutParams(-1,dp(56)));gap(card,8);
-        Button browser=button("Открыть в браузере",false);browser.setOnClickListener(v->open(chosen.host));card.addView(browser,new LinearLayout.LayoutParams(-1,dp(46)));
-        LinearLayout info=card(body);
-        info.addView(label("Уже есть код?",18,text,true));gap(info,5);
-        info.addView(label("Используйте контроллер, который назвал организатор. Доступный сервер другого оператора не переносит существующую комнату.",14,muted,false));
-        Button check=button("Проверить серверы перед игрой",false);check.setOnClickListener(v->showPage(1));info.addView(check,new LinearLayout.LayoutParams(-1,dp(48)));
+        card.addView(label("Код комнаты и ник (необязательно)",13,muted,true));
+        roomCode=new EditText(this);roomCode.setHint("ABCD");roomCode.setSingleLine(true);
+        roomCode.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        roomCode.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4),new InputFilter.AllCaps()});roomCode.setText(pendingCode);
+        LinearLayout codeRow=new LinearLayout(this);codeRow.setGravity(Gravity.CENTER_VERTICAL);card.addView(codeRow);
+        codeRow.addView(roomCode,new LinearLayout.LayoutParams(0,dp(52),1));
+        Button qr=button("QR",false);qr.setContentDescription("Сканировать QR-код комнаты");qr.setOnClickListener(v->scanQr());codeRow.addView(qr,new LinearLayout.LayoutParams(dp(72),dp(48)));
+        nickname=new EditText(this);nickname.setHint("Ник");nickname.setSingleLine(true);
+        nickname.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});nickname.setText(pendingNick);
+        LinearLayout nickRow=new LinearLayout(this);nickRow.setGravity(Gravity.CENTER_VERTICAL);card.addView(nickRow);
+        nickRow.addView(nickname,new LinearLayout.LayoutParams(0,dp(52),1));
+        Button profiles=button("Профили",false);profiles.setOnClickListener(v->showProfiles());nickRow.addView(profiles,new LinearLayout.LayoutParams(dp(112),dp(48)));
+        Switch remember=new Switch(this);rememberNickSwitch=remember;remember.setText("Запомнить ник на устройстве");remember.setChecked(rememberNick);card.addView(remember);
+        remember.setOnCheckedChangeListener((v,on)->{rememberNick=on;saveNickname();});
+        nickname.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){if(rememberNick)saveNickname();}
+            @Override public void afterTextChanged(android.text.Editable value){}
+        });
+        gap(card,10);
+        Button play=button("Играть",true);play.setOnClickListener(v->launch(chosen,roomBackend));card.addView(play,new LinearLayout.LayoutParams(-1,dp(56)));
+        LinearLayout tools=card(body);
+        tools.addView(label("Быстрые действия",18,text,true));
+        Button checkRoom=button("Проверить мою комнату",false);
+        checkRoom.setOnClickListener(v->checkOwnRoom(checkRoom));tools.addView(checkRoom);
+        Button recent=button("Последние сеансы",false);recent.setOnClickListener(v->showHistory());tools.addView(recent);
+        Button check=button("Проверить серверы перед игрой",false);check.setOnClickListener(v->showPage(1));tools.addView(check);
+        Button browser=button("Открыть в браузере",false);browser.setOnClickListener(v->open(chosen.host));tools.addView(browser);
         return panel;
+    }
+    private void showHistory(){
+        List<RecentSessions.Entry> list=history.read();
+        if(list.isEmpty()){new AlertDialog.Builder(this).setTitle("Последние сеансы").setMessage("После открытия контроллера здесь появятся код, ник и выбранный сервер.").setPositiveButton("ОК",null).show();return;}
+        String[] labels=new String[list.size()];
+        java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
+        for(int i=0;i<list.size();i++){
+            RecentSessions.Entry entry=list.get(i);
+            Endpoint controller=ControllerPolicy.byId(entry.controller);
+            labels[i]=controller.name+" · "+(entry.code.isEmpty()?"Без кода":entry.code)+" · "+entry.nick+"\n"+format.format(new java.util.Date(entry.when));
+        }
+        new AlertDialog.Builder(this).setTitle("Последние сеансы").setItems(labels,(d,i)->{
+            RecentSessions.Entry entry=list.get(i);
+            Endpoint controller=ControllerPolicy.byId(entry.controller);
+            new AlertDialog.Builder(this).setTitle(controller.name)
+                .setMessage((entry.code.isEmpty()?"Без кода":entry.code)+" · "+entry.nick+"\nСеанс не подтверждает, что комната ещё существует.")
+                .setNegativeButton("Отмена",null).setNeutralButton("Удалить",(a,w)->history.remove(entry))
+                .setPositiveButton("Подготовить вход",(a,w)->{
+                    chosen=controller;roomBackend=Compatibility.backend(entry.backend);pendingCode=entry.code;pendingNick=entry.nick;
+                    preferences.edit().putString("controller",chosen.id).apply();
+                    int index=root.indexOfChild(playPanel);root.removeView(playPanel);playPanel=makePlayPanel();
+                    root.addView(playPanel,index,new LinearLayout.LayoutParams(-1,0,1));showPage(0);
+                }).show();
+        }).setNegativeButton("Закрыть",null).show();
+    }
+    private void showProfiles(){
+        Set<String> stored=new HashSet<>(preferences.getStringSet("nickname_profiles",java.util.Collections.emptySet()));
+        List<String> names=new ArrayList<>(stored);java.util.Collections.sort(names);
+        String current=nickname.getText().toString().trim();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Профили ников");
+        if(names.isEmpty())dialog.setMessage("Нет сохранённых ников. Введите ник и добавьте его.");
+        else dialog.setItems(names.toArray(new String[0]),(d,i)->nickname.setText(names.get(i)));
+        dialog.setNegativeButton("Закрыть",null);
+        if(!current.isEmpty()&&!stored.contains(current)&&stored.size()<20)
+            dialog.setPositiveButton("Сохранить текущий",(d,w)->{stored.add(current);preferences.edit().putStringSet("nickname_profiles",stored).apply();});
+        if(!names.isEmpty())dialog.setNeutralButton("Удалить профиль",(d,w)->new AlertDialog.Builder(this)
+            .setTitle("Удалить профиль").setItems(names.toArray(new String[0]),(a,i)->{
+                stored.remove(names.get(i));preferences.edit().putStringSet("nickname_profiles",stored).apply();
+            }).setNegativeButton("Отмена",null).show());
+        dialog.show();
+    }
+    private void saveNickname(){
+        SharedPreferences.Editor edit=preferences.edit().putBoolean("remember_nick",rememberNick);
+        if(rememberNick)edit.putString("nickname",nickname.getText().toString().trim());else edit.remove("nickname");
+        edit.apply();
+    }
+    @SuppressWarnings("deprecation") private void scanQr(){
+        try{
+            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("Наведите камеру на QR-код комнаты").setBeepEnabled(false)
+                .setOrientationLocked(false).initiateScan();
+        }catch(RuntimeException ex){Toast.makeText(this,"Сканер недоступен. Введите код вручную.",Toast.LENGTH_LONG).show();}
+    }
+    @SuppressWarnings("deprecation") @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        IntentResult result=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);
+        if(result==null||result.getContents()==null)return;
+        RoomInput parsed=RoomInput.parse(result.getContents(),chosen);
+        if(parsed==null){Toast.makeText(this,"QR не содержит поддерживаемого кода комнаты.",Toast.LENGTH_LONG).show();return;}
+        new AlertDialog.Builder(this).setTitle("Код из QR")
+            .setMessage(parsed.code+" · "+parsed.controller.host+"\nСсылка не будет открыта автоматически.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Использовать",(d,w)->{
+                pendingCode=parsed.code;pendingNick=nickname.getText().toString();
+                if(!parsed.controller.id.equals(chosen.id)){
+                    chosen=parsed.controller;preferences.edit().putString("controller",chosen.id).apply();
+                    int index=root.indexOfChild(playPanel);root.removeView(playPanel);playPanel=makePlayPanel();
+                    root.addView(playPanel,index,new LinearLayout.LayoutParams(-1,0,1));showPage(0);
+                }else roomCode.setText(parsed.code);
+            }).show();
+    }
+    private void checkOwnRoom(Button button){
+        String code=RoomInput.code(roomCode.getText().toString());
+        Endpoint backend=roomBackend,controller=chosen;
+        if(code==null||backend==null){Toast.makeText(this,"Введите свой код и выберите сервер комнаты.",Toast.LENGTH_LONG).show();return;}
+        new AlertDialog.Builder(this).setTitle("Проверить собственную комнату?")
+            .setMessage("Один запрос на "+backend.host+". Код не будет отправлен другим серверам.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Проверить",(d,w)->{
+                button.setEnabled(false);button.setText("Проверяем…");
+                new Thread(()->{
+                    String message=RoomLookup.check(backend,controller,code);
+                    runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        button.setEnabled(true);button.setText("Проверить мою комнату");
+                        new AlertDialog.Builder(this).setTitle(backend.host).setMessage(message).setPositiveButton("ОК",null).show();
+                    });
+                },"room-lookup").start();
+            }).show();
     }
     private ScrollView makeSettingsPanel(){
         ScrollView panel=new ScrollView(this);LinkedPanel body=new LinkedPanel(this);panel.addView(body);
@@ -232,16 +363,22 @@ public final class MainActivity extends Activity {
             catch(android.content.ActivityNotFoundException ex){Toast.makeText(this,"Настройки недоступны",Toast.LENGTH_SHORT).show();}
         });c.addView(permissions);
         LinearLayout privacy=card(body);privacy.addView(label("Игровые данные",21,text,true));gap(privacy,6);
+        Switch keepHistory=new Switch(this);keepHistory.setText("Хранить последние 30 сеансов");keepHistory.setChecked(history.enabled());
+        keepHistory.setOnCheckedChangeListener((v,on)->history.setEnabled(on));privacy.addView(keepHistory);
+        Button clearHistory=button("Очистить историю сеансов",false);clearHistory.setOnClickListener(v->new AlertDialog.Builder(this)
+            .setTitle("Очистить историю?").setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->history.clear()).show());privacy.addView(clearHistory);
         privacy.addView(label("Приложение не хранит коды и ответы в журналах. Сайты контроллеров могут хранить cookies и локальные данные. Очистка выйдет из игровых сессий всех встроенных контроллеров, но не удалит данные внешнего браузера.",14,muted,false));
         Button clear=button("Очистить игровые данные",false);clear.setOnClickListener(v->{
             new AlertDialog.Builder(this).setTitle("Очистить данные всех контроллеров?")
-                .setMessage("Cookies, локальное хранилище и кеш встроенного WebView будут удалены.")
+                .setMessage("Cookies, локальное хранилище, кеш WebView и профили ников будут удалены.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->clearGameData()).show();
         });privacy.addView(clear);
         return panel;
     }
     private void clearGameData(){
         try{
+            history.clear();rememberNick=false;rememberNickSwitch.setChecked(false);preferences.edit().remove("nickname").remove("remember_nick").remove("nickname_profiles").apply();
+            pendingNick="";pendingCode="";nickname.setText("");roomCode.setText("");
             WebStorage.getInstance().deleteAllData();
             WebView cache=new WebView(this);cache.clearCache(true);cache.destroy();
             CookieManager cookies=CookieManager.getInstance();cookies.removeAllCookies(removed->{
@@ -261,6 +398,11 @@ public final class MainActivity extends Activity {
     private void launchUnchecked(Endpoint controller,Endpoint backend){
         Intent intent=new Intent(this,PlayActivity.class).putExtra(PlayActivity.CONTROLLER,controller.id);
         if(backend!=null)intent.putExtra(PlayActivity.BACKEND,backend.id);
+        String code=RoomInput.code(roomCode.getText().toString());
+        if(code!=null)intent.putExtra(PlayActivity.ROOM_CODE,code);
+        String nick=nickname.getText().toString().trim();
+        if(!nick.isEmpty())intent.putExtra(PlayActivity.NICKNAME,nick);
+        saveNickname();history.record(controller,backend,code,nick);
         startActivity(intent);
     }
     private final class LinkedPanel extends LinearLayout {

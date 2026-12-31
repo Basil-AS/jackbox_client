@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Jackbox network probe and reversible Steam launch-option manager (Windows/macOS).
+"""Jackbox network probe and reversible Steam launch-option manager (Windows/macOS/Linux).
 No third-party Python packages; uses the operating system curl.
 """
 from __future__ import annotations
@@ -22,8 +22,16 @@ import sys
 import tempfile
 from dataclasses import dataclass
 
-VERSION = "0.1.0"
-WINDOWS = platform.system() == "Windows"
+def release_version():
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    for line in (root / "version.properties").read_text(encoding="utf-8").splitlines():
+        if line.startswith("versionName="):
+            return line.split("=", 1)[1]
+    raise RuntimeError("Missing versionName")
+
+VERSION = release_version()
+SYSTEM = platform.system()
+WINDOWS = SYSTEM == "Windows"
 
 def steam_dir():
     override = os.environ.get("JACKBOX_STEAM_DIR")
@@ -36,11 +44,17 @@ def steam_dir():
                 return Path(winreg.QueryValueEx(key, "SteamPath")[0])
         except OSError:
             return Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"
-    return Path.home() / "Library/Application Support/Steam"
+    if SYSTEM == "Darwin":
+        return Path.home() / "Library/Application Support/Steam"
+    candidates = [Path(os.environ.get("XDG_DATA_HOME", str(Path.home()/".local/share")))/"Steam",
+                  Path.home()/".steam/steam",
+                  Path.home()/".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+    return next((p for p in candidates if (p/"steamapps").is_dir()), candidates[0])
 
 STEAM = steam_dir()
 STATE = (Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "JackboxCTL"
-         if WINDOWS else Path.home() / "Library/Application Support/JackboxCTL")
+         if WINDOWS else Path.home() / "Library/Application Support/JackboxCTL"
+         if SYSTEM == "Darwin" else Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "jackboxctl")
 BACKENDS = {
     "klucva": "jb-ecast.klucva.ru",
     "rujackbox": "server.rujackbox.loamfy.com",
@@ -475,7 +489,8 @@ def desired_options(mode, old):
         # Steam on macOS doesn't provide a shell; invoke Python directly.
         if '"' in sys.executable or '"' in str(Path(__file__).resolve()):
             raise ValueError("Unsupported quote in executable path")
-        prefix = f'"{sys.executable}" "{Path(__file__).resolve()}" _wrap %command%'
+        prefix = (f'"{sys.executable}" _wrap %command%' if getattr(sys, "frozen", False)
+                  else f'"{sys.executable}" "{Path(__file__).resolve()}" _wrap %command%')
         return (prefix + " " + base).strip()
     if mode == "official":
         return base
@@ -591,9 +606,10 @@ def room_test(code, backend, timeout):
     if not re.fullmatch(r"[A-Z]{4}", code.upper()):
         raise ValueError("Нужен четырёхбуквенный код вашей комнаты.")
     host = BACKENDS[backend]
-    for name in ("WI", "RU", "The Box", "TrGu"):
+    names = ("Official",) if backend.startswith("official") else ("WI", "RU", "The Box", "TrGu")
+    for name in names:
         origin = "https://" + CONTROLLERS[name]
-        r = request(host, "/api/v2/rooms/"+code.upper(), timeout, origin=origin)
+        r = request(host, ("/room/" if backend == "official-legacy" else "/api/v2/rooms/")+code.upper(), timeout, origin=origin)
         body = r.get("body")
         info = body.get("body", body) if isinstance(body, dict) else {}
         room_ok = (r.get("ok") and r.get("code") == 200 and isinstance(info, dict)

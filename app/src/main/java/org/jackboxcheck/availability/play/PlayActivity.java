@@ -1,8 +1,14 @@
 package org.jackboxcheck.availability.play;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.util.Rational;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -20,6 +26,9 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.graphics.drawable.GradientDrawable;
+import org.jackboxcheck.availability.RecentSessions;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
@@ -32,7 +41,7 @@ import java.util.List;
 
 /** A single live WebView. No player data or page HTML is read, persisted, or exported by the app. */
 public final class PlayActivity extends Activity {
-    public static final String CONTROLLER="controller_id", BACKEND="backend_id";
+    public static final String CONTROLLER="controller_id", BACKEND="backend_id", ROOM_CODE="room_code", NICKNAME="nickname";
     private Endpoint controller,backend;
     private RecoveryPolicy recovery=new RecoveryPolicy();
     private WebView web;
@@ -40,17 +49,19 @@ public final class PlayActivity extends Activity {
     private FrameLayout frame;
     private LinearLayout root,toolbar,statusBar;
     private TextView title,status;
-    private Button retry,reserve;
+    private Button retry,reserve,floatingMenu;
+    private boolean fullScreen=true;
     private ConnectivityManager manager;
     private ConnectivityManager.NetworkCallback monitor;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private boolean started,active,loadFailed,rendererDead,networkLost;
+    private boolean started,active,loadFailed,rendererDead,networkLost,pipRequested;
+    private int beforePipToolbar=View.VISIBLE,beforePipStatus=View.GONE;
     private Runnable retryTask,reminderTask;
     private long monitorGeneration;
     Endpoint controller(){return controller;}
     boolean hasVisibleDocument(){return recovery.exposed();}
     boolean canAcceptSiteRequests(){
-        return started && !isFinishing() && web!=null && !rendererDead &&
+        return started && !pipRequested && !isInPictureInPictureMode() && !isFinishing() && web!=null && !rendererDead &&
                 ControllerPolicy.trusted(controller,web.getUrl());
     }
     @Override public void onCreate(Bundle state) {
@@ -74,7 +85,7 @@ public final class PlayActivity extends Activity {
         toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(6),0,dp(6),0);
         Button exit=button("‹");exit.setContentDescription("Выйти из игры");exit.setOnClickListener(v->confirmExit());
         toolbar.addView(exit,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        title=new TextView(this);title.setText(controller.host);title.setTextSize(15);title.setTypeface(null,Typeface.BOLD);title.setTextColor(color(R.color.text));
+        title=new TextView(this);title.setText(controller.name);title.setTextSize(15);title.setTypeface(null,Typeface.BOLD);title.setTextColor(color(R.color.text));
         title.setSingleLine(true);toolbar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button menu=button("⋮");menu.setContentDescription("Меню игры");menu.setOnClickListener(v->showMenu(menu));
         toolbar.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(toolbar);
@@ -87,6 +98,7 @@ public final class PlayActivity extends Activity {
         root.requestApplyInsets();
         if(Build.VERSION.SDK_INT>=33) registerBack();
         if(state==null) openController();else {
+            installGameMenu();applyFullscreen();
             rendererDead=true;message("Предыдущий сеанс завершён. Откройте контроллер заново.",true);
         }
     }
@@ -95,7 +107,7 @@ public final class PlayActivity extends Activity {
     }
     private void openController(){
         cancelTimers();recovery=new RecoveryPolicy();loadFailed=false;rendererDead=false;networkLost=false;
-        disposeWeb();toolbar.setVisibility(View.VISIBLE);frame.removeAllViews();
+        disposeWeb();frame.removeAllViews();
         try {
             web=new WebView(this);
             WebSettings settings=web.getSettings();
@@ -116,10 +128,11 @@ public final class PlayActivity extends Activity {
             }return false;});
             web.setOnKeyListener((v,key,event)->{recovery.interaction();cancelInitialRetry();return false;});
             frame.addView(web,new FrameLayout.LayoutParams(-1,-1));
+            installGameMenu();applyFullscreen();
             message("Загружаем "+controller.host+"…",false);
             web.loadUrl(ControllerPolicy.home(controller));
         } catch(RuntimeException error) {
-            disposeWeb();rendererDead=true;message("Системный WebView недоступен. Откройте сайт в браузере.",true);
+            disposeWeb();installGameMenu();applyFullscreen();rendererDead=true;message("Системный WebView недоступен. Откройте сайт в браузере.",true);
         }
     }
     private void disposeWeb(){
@@ -175,30 +188,99 @@ public final class PlayActivity extends Activity {
     private void showMenu(View anchor){
         PopupMenu menu=new PopupMenu(this,anchor);
         menu.getMenu().add("Открыть контроллер в браузере");
+        if(RoomInput.code(getIntent().getStringExtra(ROOM_CODE))!=null)menu.getMenu().add("Скопировать код");
+        if(getIntent().getStringExtra(NICKNAME)!=null)menu.getMenu().add("Скопировать ник");
         menu.getMenu().add("Перезагрузить страницу");
         if(recovery.mayOfferReserve()) menu.getMenu().add("Другой контроллер");
-        menu.getMenu().add("Свернуть панель");
+        menu.getMenu().add(fullScreen?"Показать панель":"Полный экран");
+        menu.getMenu().add("Сохранить данные сеанса");
+        menu.getMenu().add("Ориентация экрана");
+        if(getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)&&recovery.exposed()&&web!=null&&!rendererDead)
+            menu.getMenu().add("Картинка в картинке");
         menu.getMenu().add("Выйти из игры");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getTitle().toString()){
                 case "Открыть контроллер в браузере":
                     new AlertDialog.Builder(this).setTitle("Внешний браузер").setMessage("Может потребоваться заново ввести код и ник.").setNegativeButton("Отмена",null)
                             .setPositiveButton("Открыть",(d,w)->external(ControllerPolicy.home(controller))).show();break;
+                case "Скопировать код":copyPrepared(RoomInput.code(getIntent().getStringExtra(ROOM_CODE)));break;
+                case "Скопировать ник":copyPrepared(getIntent().getStringExtra(NICKNAME));break;
                 case "Перезагрузить страницу":confirmReload();break;
                 case "Другой контроллер":offerReserve();break;
-                case "Свернуть панель":toggleToolbar();break;
+                case "Показать панель":case "Полный экран":fullScreen=!fullScreen;applyFullscreen();break;
+                case "Сохранить данные сеанса":saveSession();break;
+                case "Ориентация экрана":chooseOrientation();break;
+                case "Картинка в картинке":pictureInPicture();break;
                 case "Выйти из игры":confirmExit();break;
                 default:return false;
             }return true;
         });menu.show();
     }
-    // A compact toolbar is always recoverable with the floating menu button.
-    private void toggleToolbar(){
-        toolbar.setVisibility(View.GONE);
-        Button reveal=button("⋮");reveal.setContentDescription("Показать панель игры");
-        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP|Gravity.END);
-        p.setMargins(0,dp(6),dp(6),0);frame.addView(reveal,p);
-        reveal.setOnClickListener(v->{frame.removeView(reveal);toolbar.setVisibility(View.VISIBLE);});
+    private void copyPrepared(String value){
+        if(value==null||value.isEmpty())return;
+        ClipboardManager cb=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+        if(cb!=null)cb.setPrimaryClip(ClipData.newPlainText("Jackbox Client",value));
+    }
+    @android.annotation.SuppressLint("SourceLockedOrientationActivity")
+    private void chooseOrientation(){
+        String[] names={"Автоматически","Портретная","Альбомная"};
+        int[] values={ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE};
+        new AlertDialog.Builder(this).setTitle("Ориентация").setItems(names,(d,i)->setRequestedOrientation(values[i]))
+            .setNegativeButton("Отмена",null).show();
+    }
+    private void pictureInPicture(){
+        if(web==null||rendererDead||!recovery.exposed())return;
+        pipRequested=true;
+        try{
+            if(!enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(9,16)).build()))pipRequested=false;
+        }catch(RuntimeException e){pipRequested=false;Toast.makeText(this,"Режим недоступен",Toast.LENGTH_SHORT).show();}
+    }
+    @Override public void onPictureInPictureModeChanged(boolean inPip,Configuration configuration){
+        super.onPictureInPictureModeChanged(inPip,configuration);
+        if(inPip){
+            beforePipToolbar=toolbar.getVisibility();beforePipStatus=statusBar.getVisibility();
+            if(chrome!=null)chrome.onBackground();
+            toolbar.setVisibility(View.GONE);statusBar.setVisibility(View.GONE);
+            for(int i=0;i<frame.getChildCount();i++){View v=frame.getChildAt(i);if(v!=web)v.setVisibility(View.GONE);}
+        }else{
+            toolbar.setVisibility(beforePipToolbar);statusBar.setVisibility(networkLost||loadFailed||rendererDead?View.VISIBLE:beforePipStatus);
+            for(int i=0;i<frame.getChildCount();i++){View v=frame.getChildAt(i);if(v!=web)v.setVisibility(View.VISIBLE);}
+            pipRequested=false;applyFullscreen();
+        }
+    }
+    private void installGameMenu(){
+        floatingMenu=new Button(this);floatingMenu.setText("⋮");floatingMenu.setTextSize(22);floatingMenu.setAllCaps(false);
+        floatingMenu.setPadding(0,0,0,0);floatingMenu.setTextColor(0xffffffff);floatingMenu.setMinWidth(0);floatingMenu.setMinimumWidth(0);
+        floatingMenu.setContentDescription("Меню игры");
+        GradientDrawable bg=new GradientDrawable();bg.setShape(GradientDrawable.OVAL);bg.setColor(0xd91b2939);floatingMenu.setBackground(bg);
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(dp(46),dp(46),Gravity.TOP|Gravity.END);
+        params.setMargins(dp(8),dp(8),dp(8),dp(8));frame.addView(floatingMenu,params);
+        floatingMenu.setOnClickListener(v->showMenu(floatingMenu));
+    }
+    @SuppressWarnings("deprecation") private void applyFullscreen(){
+        if(isInPictureInPictureMode())return;
+        if(floatingMenu!=null)floatingMenu.setVisibility(fullScreen?View.VISIBLE:View.GONE);
+        toolbar.setVisibility(fullScreen?View.GONE:View.VISIBLE);
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if(fullScreen)c.hide(WindowInsets.Type.systemBars());else c.show(WindowInsets.Type.systemBars());}
+        }else getWindow().getDecorView().setSystemUiVisibility(fullScreen?(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION):0);
+        root.requestApplyInsets();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&root!=null)applyFullscreen();}
+    private void saveSession(){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(24),dp(8),dp(24),0);
+        EditText code=new EditText(this);code.setHint("Код комнаты");code.setSingleLine(true);code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4),new android.text.InputFilter.AllCaps()});code.setText(getIntent().getStringExtra(ROOM_CODE));form.addView(code);
+        EditText nick=new EditText(this);nick.setHint("Ник");nick.setSingleLine(true);nick.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});nick.setText(getIntent().getStringExtra(NICKNAME));form.addView(nick);
+        new AlertDialog.Builder(this).setTitle("Данные сеанса").setView(form).setNegativeButton("Отмена",null)
+            .setPositiveButton("Сохранить",(d,w)->{
+                String c=RoomInput.code(code.getText().toString()),n=nick.getText().toString().trim();
+                getIntent().putExtra(ROOM_CODE,c).putExtra(NICKNAME,n);
+                android.content.SharedPreferences prefs=getSharedPreferences("play_settings",MODE_PRIVATE);
+                if(prefs.getBoolean("remember_nick",true))prefs.edit().putString("nickname",n).apply();
+                new RecentSessions(this).record(controller,backend,c,n);
+            }).show();
     }
     private void offerReserve(){
         if(!recovery.mayOfferReserve())return;
@@ -213,10 +295,12 @@ public final class PlayActivity extends Activity {
                 if(!recovery.mayOfferReserve())return;
                 Endpoint chosen=candidates.get(i);
                 new AlertDialog.Builder(this).setTitle(chosen.host)
-                    .setMessage(Compatibility.evidence(backend==null?null:backend.id,chosen)+" Код комнаты и данные входа не переносятся.")
+                    .setMessage(Compatibility.evidence(backend==null?null:backend.id,chosen)+" Подготовленные код и ник доступны для ручной вставки, но сама игровая сессия не переносится.")
                     .setNegativeButton("Отмена",null).setPositiveButton("Открыть",(q,w)->{
                         if(!recovery.mayOfferReserve())return;
-                        controller=chosen;title.setText(controller.host);
+    
+                        controller=chosen;title.setText(controller.name);
+                        new RecentSessions(this).record(controller,backend,getIntent().getStringExtra(ROOM_CODE),getIntent().getStringExtra(NICKNAME));
                         getSharedPreferences("play_settings",MODE_PRIVATE).edit().putString("controller",controller.id).apply();
                         openController();
                     }).show();
@@ -236,7 +320,7 @@ public final class PlayActivity extends Activity {
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){confirmExit();}
     private void cancelInitialRetry(){recovery.cancelRetry();if(retryTask!=null)handler.removeCallbacks(retryTask);retryTask=null;}
     private void cancelTimers(){cancelInitialRetry();if(reminderTask!=null)handler.removeCallbacks(reminderTask);reminderTask=null;}
-    private void message(String value,boolean showRetry){status.setText(value);statusBar.setVisibility(View.VISIBLE);retry.setVisibility(showRetry?View.VISIBLE:View.GONE);reserve.setVisibility(showRetry && recovery.mayOfferReserve()?View.VISIBLE:View.GONE);}
+    private void message(String value,boolean showRetry){status.setText(value);if(!isInPictureInPictureMode())statusBar.setVisibility(View.VISIBLE);retry.setVisibility(showRetry?View.VISIBLE:View.GONE);reserve.setVisibility(showRetry && recovery.mayOfferReserve()?View.VISIBLE:View.GONE);}
     private void hideMessage(){statusBar.setVisibility(View.GONE);}
     private void observeNetwork(){
         manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -276,9 +360,10 @@ public final class PlayActivity extends Activity {
         if(web!=null)web.onResume();
         if(loadFailed && !networkLost && !rendererDead)message("Если страница не восстановилась, откройте контроллер заново.",true);
     }
-    @Override protected void onPause(){active=false;cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onPause(){active=false;cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null && !pipRequested && !isInPictureInPictureMode())web.onPause();super.onPause();}
     @Override protected void onStop(){
         if(chrome!=null)chrome.onBackground();
+        if(web!=null)web.onPause();pipRequested=false;
         started=false;++monitorGeneration;
         if(monitor!=null && manager!=null)try{manager.unregisterNetworkCallback(monitor);}catch(RuntimeException ignored){}
         monitor=null;cancelTimers();super.onStop();

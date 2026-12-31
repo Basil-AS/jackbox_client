@@ -2,17 +2,18 @@
 
 # Jackbox Client
 
-**Открытый игровой клиент Jackbox для Android · Диагностика Android, Windows и macOS**
+**Открытый игровой клиент Jackbox для Android · Диагностика Android, Windows, macOS и Linux**
 
-<a href="https://github.com/Basil-AS/jackbox_client/releases"><img alt="Get it on GitHub" src="assets/get-github.svg" width="228" height="64"></a>
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBasil-AS%2Fjackbox_client"><img alt="Get it on Obtainium" src="assets/get-obtainium.svg" width="228" height="64"></a>
+<a href="https://github.com/Basil-AS/jackbox_client/releases"><img alt="Get it on GitHub" src="assets/badge_github.png" width="228" height="88"></a>
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBasil-AS%2Fjackbox_client"><img alt="Get it on Obtainium" src="assets/badge_obtainium.png" width="228" height="88"></a>
 
 [![CI](https://github.com/Basil-AS/jackbox_client/actions/workflows/ci.yml/badge.svg)](https://github.com/Basil-AS/jackbox_client/actions)
 [![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_client?include_prereleases)](https://github.com/Basil-AS/jackbox_client/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)](#android)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-и-macos-команды)
-[![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-и-macos-команды)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-macos-и-linux-команды)
+[![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-macos-и-linux-команды)
+[![Linux](https://img.shields.io/badge/Linux-x64-111111?logo=linux)](#windows-macos-и-linux-команды)
 
 </div>
 
@@ -22,17 +23,22 @@
 
 [**Релизы — APK и скрипты**](https://github.com/Basil-AS/jackbox_client/releases)
 
-- **Android 8+**: скачайте APK, установите, выберите контроллер и нажмите «Играть». Для проверки серверов переключитесь на «Диагностика». Не требуется аккаунт приложения.
-- **Windows 10/11**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-windows.cmd`.
-- **macOS**: распакуйте архив desktop, установите Python 3.10+ при необходимости и запустите `check-macos.command` через Terminal. При необходимости выдайте право запуска: `chmod +x check-macos.command`.
-- **Obtainium**: добавьте репозиторий кнопкой выше или вставьте `https://github.com/Basil-AS/jackbox_client` вручную в приложение. Стабильные APK с постоянной подписью предназначены для автоматических обновлений. Для preview при необходимости включите предварительные релизы; обновление поверх старого preview не гарантируется.
-- Для настольной версии нужен системный curl 7.70+ (`curl --version`; в PowerShell — `curl.exe --version`).
+| Платформа | Файл из стабильного релиза |
+|---|---|
+| Android 8+ | `jackbox-check-VERSION.apk` |
+| Windows x64 | `jackbox-desktop-VERSION-windows-x64.zip` |
+| macOS Apple Silicon | `jackbox-desktop-VERSION-macos-arm64.zip` |
+| macOS Intel | `jackbox-desktop-VERSION-macos-x64.zip` |
+| Linux x64 | `jackbox-desktop-VERSION-linux-x64.zip` |
+| Переносимый исходный код | `jackbox-desktop-VERSION-source.zip` |
 
-APK с суффиксом `preview` — тестовая сборка, не предназначенная для надёжных обновлений поверх предыдущей установки. Стабильный APK требует настроенного ключа подписи релизов. При необходимости удалите старую preview-сборку перед установкой новой, учитывая, что это удалит её данные.
+Распакуйте настольный архив и запустите `jackboxctl` (Windows: `jackboxctl.exe`) с параметром `test`, либо соответствующий скрипт быстрого запуска. Standalone-сборки не требуют установки Python, но используют системный curl 7.70+. Для исходников нужен Python 3.10+.
+
+Obtainium: добавьте этот репозиторий кнопкой выше. Стабильный APK использует постоянную подпись; старые сборки `preview` имели другой applicationId и не обновляются поверх стабильной версии. Настольные бинарники не нотарифицированы Apple и не подписаны Authenticode; проверяйте SHA-256 и используйте исходники при необходимости.
 
 ## Возможности
 
-| | Android | Windows | macOS |
+| | Android | Windows | macOS / Linux |
 |---|:---:|:---:|:---:|
 | Встроенный игровой контроллер | ✓ | — | — |
 | Выбор русского или официального контроллера | ✓ | — | — |
@@ -60,6 +66,12 @@ APK с суффиксом `preview` — тестовая сборка, не пр
 
 ### Играть
 
+- Полноэкранный режим по умолчанию: никаких адресной строки и постоянной браузерной панели. Компактная кнопка **⋮** открывает нативные действия. Поддерживаются поворот, ручной выбор ориентации и PiP (просмотр, а не интерактивная игра) на совместимых устройствах.
+- Введите код и ник или отсканируйте QR (без Google Play Services); приложение показывает код и домен перед использованием.
+- Ник и до 20 именованных профилей можно сохранять на устройстве. Последние 30 открытых сеансов содержат время, контроллер, выбранный backend, подготовленные код и ник. Из истории можно подготовить повторный вход или удалить запись. В меню игры можно сохранить данные сеанса вручную. История не подтверждает успешный вход, результат или ещё существующую комнату.
+- Подготовленные код и ник доступны через меню игры для ручной вставки, в том числе при смене контроллера. Cookies и токены не копируются между доменами. Автозаполнение не включено для неподтверждённых DOM-форм.
+- Проверка своего кода выполняется по явному подтверждению, на одном выбранном backend, без перебора и без создания комнаты.
+
 1. Выберите «На русском» или «Официальный», затем контроллер: What If?, Jackbox.RU, The Box, Translate Guardians или Jackbox Games.
 2. Если организатор сообщил backend, укажите его в поле сервера комнаты. Это лишь ограничение рекомендаций: **настройка сайта не меняется автоматически**.
 3. Нажмите «Играть»; введите код и ник на штатной странице сайта. Свой сервер указывается в меню контроллера, если сайт его поддерживает. Для What If? используйте «Пользовательский сервер».
@@ -71,7 +83,7 @@ APK с суффиксом `preview` — тестовая сборка, не пр
 - Экран не гаснет по умолчанию только при видимой игре; это можно выключить.
 - Камера и микрофон выдаются по запросу конкретного разрешённого HTTPS-домена после явного согласия и системного разрешения. Геолокация и неизвестные ресурсы отклоняются.
 - Встроенный браузер не разрешает переходы на неподтверждённые домены; ссылки открываются отдельно после согласия. JavaScript включён для работы контроллера, но нет native JS bridge. TLS-ошибки не обходятся.
-- Очистка игровых данных удаляет cookies, локальное хранилище и кеш WebView средствами ОС; полное удаление всех видов внутреннего хранилища зависит от системного WebView. Системный браузер не затрагивается.
+- Очистка игровых данных удаляет историю, профили, сохранённый ник, cookies, локальное хранилище и кеш WebView средствами ОС; полное удаление всех видов внутреннего хранилища зависит от системного WebView. Системный браузер не затрагивается.
 - Собственная телеметрия, реклама и аккаунты отсутствуют. Сайты контроллеров могут сами обрабатывать данные, которые игрок им сообщает.
 
 ### Диагностика
@@ -83,9 +95,9 @@ APK с суффиксом `preview` — тестовая сборка, не пр
 - Нативный интерфейс, светлая/тёмная тема; без рекламы, аккаунтов, аналитики или отдельного сервера проекта.
 - Обычный тест ограничен бюджетом 30 секунд; расширенный — 60 секунд. Незавершённые пробы не засчитываются как успешные.
 
-## Windows и macOS: команды
+## Windows, macOS и Linux: команды
 
-Выполняйте из распакованного каталога `desktop`. Для проверки Steam закрывать не нужно.
+Для standalone-пакета запускайте `./jackboxctl test` (Windows: `.\jackboxctl.exe test`). Все приведённые ниже команды применимы и к standalone: замените `python3 jackboxctl.py` / `py -3 .\jackboxctl.py` на бинарник. Для проверки Steam закрывать не нужно. Исходный пакет: команды из каталога `desktop`. Linux поддерживает стандартные Steam, XDG и Flatpak-пути; экспериментальный wrapper требует проверки на одном паке.
 
 **macOS (fish):**
 
@@ -169,10 +181,10 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 - `app/` — нативный Java Android-клиент.
 - `desktop/` — CLI и запускаемые скрипты.
 - `tests/` — автономные тесты ранжирования, сетевых результатов, VDF, отката и конфликтов.
-- `.github/workflows/ci.yml` — проверки Android, тесты desktop на Windows/macOS/Linux и автоматическая публикация APK/ZIP/SHA-256.
+- `.github/workflows/ci.yml` — проверки Android, тесты desktop на Windows/macOS/Linux и автоматическая публикация подписанного APK, standalone ZIP, SHA-256 и сертификата.
 
 См. [план игрового клиента и матрицу подтверждений](docs/client-roadmap.md), [CHANGELOG](CHANGELOG.md), [настройку публикации](docs/releasing.md), [политику безопасности](SECURITY.md).
 
-Кнопки загрузки оформлены в едином стиле. Способ подключения Obtainium описан в [документации Obtainium](https://wiki.obtainium.imranr.dev/deep_links/).
+Кнопки загрузки используют оригинальные [ресурсы и атрибуцию](assets/README.md). Способ подключения Obtainium описан в [документации Obtainium](https://wiki.obtainium.imranr.dev/deep_links/).
 
 Проект не аффилирован с Jackbox Games, What If?, Клюквой, RuJackbox или другими перечисленными сервисами. Названия и домены используются для идентификации совместимых инструментов.
