@@ -122,6 +122,14 @@ class DesktopTests(unittest.TestCase):
         empty=dict([row("klucva",m.API_PATH,[sample(0,ok=False)]*2)])
         self.assertIsNone(m.report_json(empty)["rows"][0]["median"])
 
+    def test_room_one_selected_origin(self):
+        with patch.object(m,"request",return_value={"ok":True,"code":200,"body":{"code":"ABCD"},"cors":"https://jackbox.fun"}) as request:
+            m.room_test("ABCD","klucva",2,"WI")
+            request.assert_called_once_with(m.BACKENDS["klucva"],"/api/v2/rooms/ABCD",2,origin="https://jackbox.fun")
+        with patch.object(m,"request") as request:
+            with self.assertRaises(ValueError): m.room_test("ABCD","klucva",2,"Unverified 1")
+            request.assert_not_called()
+
     def test_platform_override(self):
         with patch.dict(os.environ, {"JACKBOX_STEAM_DIR": "example-steam"}):
             self.assertEqual(m.steam_dir(), Path("example-steam"))

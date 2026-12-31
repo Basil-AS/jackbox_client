@@ -174,6 +174,34 @@ def get_journal(state, target):
     return obj
 
 
+def inventory(state):
+    """Discover managed installs (including manually selected folders), without hashing game data."""
+    root=Path(state)/"mods"
+    if not root.is_dir() or linked(root): return []
+    found=[]
+    for directory in sorted(root.iterdir()):
+        if not directory.is_dir() or linked(directory) or not re.fullmatch(r"[a-f0-9]{64}",directory.name):
+            continue
+        journal=directory/"journal.json"
+        if not journal.is_file() or linked(journal): continue
+        try:
+            if journal.stat().st_size>32*1024**2: continue
+            obj=json.loads(journal.read_text(encoding="utf-8"))
+            item=entry(obj["mod"])
+            path=Path(obj["target"])
+            if not path.is_absolute() or state_dir(state,path)!=directory or obj["schema"]!=1: continue
+            if obj["phase"] not in ("installed","pending") or not isinstance(obj["files"],list): continue
+            try:
+                check_target(item,path)
+                phase=obj["phase"]
+            except (OSError,ValueError):
+                phase="missing"
+            found.append(dict(mod=item["id"],target=str(path),phase=phase,files=len(obj["files"])))
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+    return found
+
+
 def collect(source, target, staging):
     """Extract only the selected game subtree, no external paths or executable installers.
 

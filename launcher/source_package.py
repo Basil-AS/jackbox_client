@@ -19,5 +19,7 @@ with zipfile.ZipFile(out/f"jackbox-launcher-{version}-source.zip","w",zipfile.ZI
         z.write(path,"upstream/"+str(path.relative_to(up)).replace("\\","/"))
     for name in ("LICENSE","version.properties","desktop/jackboxctl.py","desktop/mod_manager.py","docs/mods.md",".github/workflows/ci.yml"):
         z.write(root/name,"integration/"+name)
+    test = up/"jackbox_patcher/test/jackbox_client_workspace_test.dart"
+    if test.is_file(): z.write(test,"upstream/"+str(test.relative_to(up)).replace("\\","/"))
     for path in (root/"launcher").glob("*"):
         if path.is_file():z.write(path,"integration/launcher/"+path.name)

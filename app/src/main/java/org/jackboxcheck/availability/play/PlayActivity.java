@@ -50,7 +50,7 @@ public final class PlayActivity extends Activity {
     private LinearLayout root,toolbar,statusBar;
     private TextView title,status;
     private Button retry,reserve,floatingMenu;
-    private boolean fullScreen=true,joinPending;
+    private boolean fullScreen=true,joinPending,prefillPending;
     private ConnectivityManager manager;
     private ConnectivityManager.NetworkCallback monitor;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -59,6 +59,7 @@ public final class PlayActivity extends Activity {
     private Runnable retryTask,reminderTask;
     private long monitorGeneration;
     Endpoint controller(){return controller;}
+    boolean isCurrent(WebView view){return view!=null&&web==view&&!isFinishing()&&!isDestroyed();}
     boolean hasVisibleDocument(){return recovery.exposed();}
     boolean canAcceptSiteRequests(){
         return started && !pipRequested && !isInPictureInPictureMode() && !isFinishing() && web!=null && !rendererDead &&
@@ -66,6 +67,11 @@ public final class PlayActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(state!=null){
+            getIntent().putExtra(CONTROLLER,state.getString(CONTROLLER)).putExtra(BACKEND,state.getString(BACKEND))
+                .putExtra(ROOM_CODE,state.getString(ROOM_CODE)).putExtra(NICKNAME,state.getString(NICKNAME));
+            fullScreen=state.getBoolean("fullscreen",true);
+        }
         controller=ControllerPolicy.byId(getIntent().getStringExtra(CONTROLLER));
         backend=Compatibility.backend(getIntent().getStringExtra(BACKEND));
         joinPending=state==null&&getIntent().getBooleanExtra(AUTO_JOIN,false);
@@ -103,11 +109,19 @@ public final class PlayActivity extends Activity {
             rendererDead=true;message("Предыдущий сеанс завершён. Откройте контроллер заново.",true);
         }
     }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        if(controller==null)return;
+        out.putString(CONTROLLER,controller.id);out.putString(BACKEND,backend==null?null:backend.id);
+        out.putString(ROOM_CODE,getIntent().getStringExtra(ROOM_CODE));out.putString(NICKNAME,getIntent().getStringExtra(NICKNAME));
+        out.putBoolean("fullscreen",fullScreen);
+    }
     @android.annotation.TargetApi(33) private void registerBack(){
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::confirmExit);
     }
     private void openController(){
         cancelTimers();recovery=new RecoveryPolicy();loadFailed=false;rendererDead=false;networkLost=false;
+        prefillPending=hasPreparedInput();
         disposeWeb();frame.removeAllViews();
         try {
             web=new WebView(this);
@@ -125,9 +139,9 @@ public final class PlayActivity extends Activity {
             chrome=new ControllerChromeClient(this);
             web.setWebViewClient(new ControllerWebViewClient(this));web.setWebChromeClient(chrome);
             web.setOnTouchListener((v,event)->{if(event.getAction()==MotionEvent.ACTION_DOWN){
-                recovery.interaction();joinPending=false;cancelInitialRetry();
+                recovery.interaction();joinPending=false;prefillPending=false;cancelInitialRetry();
             }return false;});
-            web.setOnKeyListener((v,key,event)->{recovery.interaction();joinPending=false;cancelInitialRetry();return false;});
+            web.setOnKeyListener((v,key,event)->{recovery.interaction();joinPending=false;prefillPending=false;cancelInitialRetry();return false;});
             frame.addView(web,new FrameLayout.LayoutParams(-1,-1));
             installGameMenu();applyFullscreen();
             message("Загружаем "+controller.host+"…",false);
@@ -152,20 +166,27 @@ public final class PlayActivity extends Activity {
     void pageFinished(){
         if(!loadFailed && !rendererDead){recovery.documentVisible();cancelInitialRetry();
             if(!networkLost) hideMessage();
-            if(joinPending&&web!=null&&active){
-                joinPending=false;
-                String script=JoinForm.script(controller,getIntent().getStringExtra(ROOM_CODE),getIntent().getStringExtra(NICKNAME),true);
-                if(script!=null&&ControllerPolicy.trusted(controller,web.getUrl())){
-                    WebView target=web;
-                    target.evaluateJavascript(script,value->{
-                        if(target!=web||isFinishing())return;
-                        if("\"submitted\"".equals(value))Toast.makeText(this,"Запрос входа отправлен контроллеру",Toast.LENGTH_SHORT).show();
-                        else if("\"filled\"".equals(value))message("Код и ник заполнены · подтвердите вход на странице",false);
-                        else message("Форма входа не распознана · используйте меню для вставки кода и ника",false);
-                    });
-                }
+            if(prefillPending&&web!=null&&active){
+                boolean submit=joinPending;
+                joinPending=false;prefillPending=false;fillPrepared(submit);
             }
         }
+    }
+    private boolean hasPreparedInput(){
+        String nick=getIntent().getStringExtra(NICKNAME);
+        return RoomInput.code(getIntent().getStringExtra(ROOM_CODE))!=null&&nick!=null&&!nick.trim().isEmpty();
+    }
+    private void fillPrepared(boolean submit){
+        if(!active||web==null||rendererDead||loadFailed||!ControllerPolicy.trusted(controller,web.getUrl()))return;
+        String script=JoinForm.script(controller,getIntent().getStringExtra(ROOM_CODE),getIntent().getStringExtra(NICKNAME),submit);
+        if(script==null)return;
+        WebView target=web;
+        target.evaluateJavascript(script,value->{
+            if(!isCurrent(target))return;
+            if("\"submitted\"".equals(value))Toast.makeText(this,"Запрос входа отправлен",Toast.LENGTH_SHORT).show();
+            else if("\"filled\"".equals(value))Toast.makeText(this,"Код и ник заполнены. Подтвердите вход.",Toast.LENGTH_LONG).show();
+            else Toast.makeText(this,"Форма не распознана. Код и ник можно скопировать в меню.",Toast.LENGTH_LONG).show();
+        });
     }
     void pageError(boolean temporary,String description){
         if(rendererDead)return;loadFailed=true;
@@ -202,10 +223,11 @@ public final class PlayActivity extends Activity {
     private void showMenu(View anchor){
         PopupMenu menu=new PopupMenu(this,anchor);
         menu.getMenu().add("Открыть контроллер в браузере");
+        if(hasPreparedInput()&&web!=null&&!rendererDead&&!loadFailed)menu.getMenu().add("Заполнить код и ник");
         if(RoomInput.code(getIntent().getStringExtra(ROOM_CODE))!=null)menu.getMenu().add("Скопировать код");
         if(getIntent().getStringExtra(NICKNAME)!=null)menu.getMenu().add("Скопировать ник");
         menu.getMenu().add("Перезагрузить страницу");
-        if(maySwitch()) menu.getMenu().add("Другой контроллер");
+        menu.getMenu().add("Другой контроллер");
         menu.getMenu().add(fullScreen?"Показать панель":"Полный экран");
         menu.getMenu().add("Сохранить данные сеанса");
         menu.getMenu().add("Ориентация экрана");
@@ -217,6 +239,7 @@ public final class PlayActivity extends Activity {
                 case "Открыть контроллер в браузере":
                     new AlertDialog.Builder(this).setTitle("Внешний браузер").setMessage("Может потребоваться заново ввести код и ник.").setNegativeButton("Отмена",null)
                             .setPositiveButton("Открыть",(d,w)->external(ControllerPolicy.home(controller))).show();break;
+                case "Заполнить код и ник":fillPrepared(false);break;
                 case "Скопировать код":copyPrepared(RoomInput.code(getIntent().getStringExtra(ROOM_CODE)));break;
                 case "Скопировать ник":copyPrepared(getIntent().getStringExtra(NICKNAME));break;
                 case "Перезагрузить страницу":confirmReload();break;
@@ -296,27 +319,27 @@ public final class PlayActivity extends Activity {
                 new RecentSessions(this).record(controller,backend,c,n);
             }).show();
     }
-    private boolean maySwitch(){return recovery.mayOfferReserve()||rendererDead||loadFailed||networkLost;}
     private void offerReserve(){
-        if(!maySwitch())return;
         List<Endpoint> candidates=new ArrayList<>();
         for(Endpoint e:ControllerPolicy.controllers(ControllerPolicy.official(controller)))
             if(!e.id.equals(controller.id) && Compatibility.recommended(backend==null?null:backend.id,e,ControllerPolicy.official(controller)))candidates.add(e);
-        if(candidates.isEmpty()){message("Подтверждённого резерва для этой связки нет.",true);return;}
+        if(candidates.isEmpty()){
+            new AlertDialog.Builder(this).setTitle("Нет подтверждённого резерва")
+                .setMessage("Для выбранного сервера нет другого известного совместимого контроллера. Можно сохранить текущую страницу или повторно открыть тот же сайт.")
+                .setPositiveButton("ОК",null).show();return;
+        }
         String[] names=new String[candidates.size()];
         for(int i=0;i<names.length;i++)names[i]=candidates.get(i).host;
         new AlertDialog.Builder(this).setTitle("Ручной выбор резерва")
             .setItems(names,(d,i)->{
-                if(!maySwitch())return;
                 Endpoint chosen=candidates.get(i);
                 new AlertDialog.Builder(this).setTitle(chosen.host)
-                    .setMessage(Compatibility.evidence(backend==null?null:backend.id,chosen)+" Подготовленные код и ник доступны для ручной вставки, но сама игровая сессия не переносится.")
+                    .setMessage(Compatibility.evidence(backend==null?null:backend.id,chosen)+" Текущая страница будет закрыта. Код и ник сохранятся, но игровой токен, ход и рисунок нельзя перенести между сайтами. Вход нужно подтвердить заново.")
                     .setNegativeButton("Отмена",null).setPositiveButton("Открыть",(q,w)->{
-                        if(!maySwitch())return;
-    
-                        joinPending=false;controller=chosen;title.setText(controller.name);
+                        joinPending=false;controller=chosen;getIntent().putExtra(CONTROLLER,controller.id);title.setText(controller.name);
                         new RecentSessions(this).record(controller,backend,getIntent().getStringExtra(ROOM_CODE),getIntent().getStringExtra(NICKNAME));
-                        getSharedPreferences("play_settings",MODE_PRIVATE).edit().putString("controller",controller.id).apply();
+                        getSharedPreferences("play_settings",MODE_PRIVATE).edit().putString("controller",controller.id)
+                            .putString("room_backend",backend==null?"":backend.id).apply();
                         openController();
                     }).show();
             }).setNegativeButton("Отмена",null).show();
@@ -335,7 +358,7 @@ public final class PlayActivity extends Activity {
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){confirmExit();}
     private void cancelInitialRetry(){recovery.cancelRetry();if(retryTask!=null)handler.removeCallbacks(retryTask);retryTask=null;}
     private void cancelTimers(){cancelInitialRetry();if(reminderTask!=null)handler.removeCallbacks(reminderTask);reminderTask=null;}
-    private void message(String value,boolean showRetry){status.setText(value);if(!isInPictureInPictureMode())statusBar.setVisibility(View.VISIBLE);retry.setVisibility(showRetry?View.VISIBLE:View.GONE);reserve.setVisibility(showRetry && maySwitch()?View.VISIBLE:View.GONE);}
+    private void message(String value,boolean showRetry){status.setText(value);if(!isInPictureInPictureMode())statusBar.setVisibility(View.VISIBLE);retry.setVisibility(showRetry?View.VISIBLE:View.GONE);reserve.setVisibility(showRetry?View.VISIBLE:View.GONE);}
     private void hideMessage(){statusBar.setVisibility(View.GONE);}
     private void observeNetwork(){
         manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -363,7 +386,7 @@ public final class PlayActivity extends Activity {
             reminderTask=()->{
                 reminderTask=null;
                 if(!networkLost && recovery.recoveryReminderDue(SystemClock.elapsedRealtime()))
-                    message("Если игра не восстановилась, откройте контроллер заново.",true);
+                    message("Связь восстановлена. Если игра зависла, используйте меню.",true);
             };
             handler.postDelayed(reminderTask,8000);
         }
@@ -375,7 +398,7 @@ public final class PlayActivity extends Activity {
         if(web!=null)web.onResume();
         if(loadFailed && !networkLost && !rendererDead)message("Если страница не восстановилась, откройте контроллер заново.",true);
     }
-    @Override protected void onPause(){active=false;joinPending=false;cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null && !pipRequested && !isInPictureInPictureMode())web.onPause();super.onPause();}
+    @Override protected void onPause(){active=false;joinPending=false;prefillPending=false;cancelInitialRetry();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(web!=null && !pipRequested && !isInPictureInPictureMode())web.onPause();super.onPause();}
     @Override protected void onStop(){
         if(chrome!=null)chrome.onBackground();
         if(web!=null)web.onPause();pipRequested=false;

@@ -44,6 +44,8 @@ jobs:
           if [[ "$RUNNER_OS" == 'Windows' ]]; then executable+='.exe'; fi
           "$executable" --help
           "$executable" mods catalog | python -X utf8 -c "import json,sys; assert len(json.load(sys.stdin)) >= 7"
+          "$executable" mods inventory | python -X utf8 -c "import json,sys; assert isinstance(json.load(sys.stdin),list)"
+          "$executable" packs | python -X utf8 -c "import json,sys; assert isinstance(json.load(sys.stdin),list)"
           test "$("$executable" --version | tr -d '\r')" = "$(sed -n 's/^versionName=//p' version.properties)"
       - run: python scripts/package-desktop.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -152,12 +154,14 @@ jobs:
         shell: bash
         run: |
           flutter pub get
+          flutter test test/jackbox_client_workspace_test.dart
           flutter build windows --release -t lib/main_release.dart
       - name: Build macOS launcher
         if: runner.os == 'macOS'
         working-directory: launcher-upstream/jackbox_patcher
         run: |
           flutter pub get
+          flutter test test/jackbox_client_workspace_test.dart
           flutter build macos --release -t lib/main_release.dart
       - name: Package launcher
         run: python launcher/package.py launcher-upstream

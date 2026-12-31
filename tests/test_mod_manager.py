@@ -120,5 +120,19 @@ class ModManagerTests(unittest.TestCase):
         m.restore(self.mod,self.target,self.state)
         self.assertFalse(self.added.exists())
 
+    def test_inventory_and_missing_target(self):
+        self.install()
+        items=m.inventory(self.state)
+        self.assertEqual(len(items),1)
+        self.assertEqual(items[0]["mod"],self.mod)
+        self.assertEqual(items[0]["phase"],"installed")
+        self.assertEqual(Path(items[0]["target"]),self.target)
+        renamed=self.target.with_name("MovedGame")
+        self.target.rename(renamed)
+        self.assertEqual(m.inventory(self.state)[0]["phase"],"missing")
+        renamed.rename(self.target)
+        m.restore(self.mod,self.target,self.state)
+        self.assertEqual(m.inventory(self.state),[])
+
     def test_catalog_only_rejected(self):
         with self.assertRaises(ValueError): m.entry("forsen")
