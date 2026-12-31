@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import sys
+import zipfile
 
 here = Path(__file__).resolve().parent
 upstream = Path(sys.argv[1]).resolve() / "jackbox_patcher"
@@ -97,5 +98,19 @@ p.write_text("class StatisticsSender { static Future<void> sendOpenApp() async {
 p=lib/"services/audio/sfx_service.dart";s=p.read_text(encoding="utf-8")
 start=s.index("  Future<void> playSFX(")
 p.write_text(s[:start]+"  Future<void> playSFX(SFX sfx) async {}\n}\n",encoding="utf-8")
-p=upstream/"pubspec.yaml";s=p.read_text(encoding="utf-8");p.write_text(s.replace("    - assets/audios/sfx/default/\n",""),encoding="utf-8")
+p=upstream/"pubspec.yaml";s=p.read_text(encoding="utf-8")
+version=dict(line.split("=",1) for line in (here.parent/"version.properties").read_text().splitlines() if "=" in line)
+s=re.sub(r"(?m)^version: .+$", "version: "+version["versionName"]+"+"+version["versionCode"], s)
+p.write_text(s.replace("    - assets/audios/sfx/default/\n",""),encoding="utf-8")
+# Shared original controller mark, rasterized from the Android vector in the main project.
+with zipfile.ZipFile(here/"branding.zip") as archive:
+    for name in archive.namelist():
+        target = upstream/name
+        if not target.is_file():
+            raise RuntimeError(f"Missing original branding target: {name}")
+        target.write_bytes(archive.read(name))
+p=upstream/"macos/Runner/Configs/AppInfo.xcconfig"
+s=p.read_text(encoding="utf-8")
+s=s.replace("PRODUCT_BUNDLE_IDENTIFIER = com.example.jackboxPatcher","PRODUCT_BUNDLE_IDENTIFIER = org.jackboxcheck.launcher")
+p.write_text(s,encoding="utf-8")
 print(f"Applied launcher overlay; {len(local)} distinct localized IDs; {len(ids)} variants covered")

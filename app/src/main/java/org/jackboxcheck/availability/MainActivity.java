@@ -398,7 +398,9 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Войти в комнату "+code+"?")
                 .setMessage("Проверим код на "+backend.host+". На контроллере должен быть выбран этот же сервер. Если форма однозначно распознана, произведём один вход; иначе оставим ручной ввод.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Войти",(d,w)->{
-                    ProgressDialog progress=ProgressDialog.show(this,"Вход","Проверяем комнату…",true,false);
+                    AlertDialog progress=new AlertDialog.Builder(this).setTitle("Вход")
+                        .setMessage("Проверяем комнату…").setCancelable(false).create();
+                    progress.show();
                     new Thread(()->{
                         RoomLookup.Result result=RoomLookup.check(backend,controller,code);
                         runOnUiThread(()->{
