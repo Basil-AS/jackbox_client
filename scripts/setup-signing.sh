@@ -26,8 +26,8 @@ keytool -genkeypair -storetype PKCS12 -keystore "$keydir/release.p12" \
   -dname 'CN=Jackbox Client Release' -noprompt
 printf 'Store the encrypted key and password securely (separate backups).\n'
 base64 < "$keydir/release.p12" | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_B64 --repo "$repo"
-gh secret set ANDROID_STORE_PASSWORD --repo "$repo" < "$keydir/password"
+tr -d '\r\n' < "$keydir/password" | gh secret set ANDROID_STORE_PASSWORD --repo "$repo"
 printf '%s' jackbox | gh secret set ANDROID_KEY_ALIAS --repo "$repo"
-gh secret set ANDROID_KEY_PASSWORD --repo "$repo" < "$keydir/password"
+tr -d '\r\n' < "$keydir/password" | gh secret set ANDROID_KEY_PASSWORD --repo "$repo"
 gh workflow run ci.yml --repo "$repo"
 echo 'Signing configured. Check the CI and releases workflow.'

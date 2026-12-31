@@ -2,14 +2,14 @@
 
 # Jackbox Client
 
-**Открытый игровой клиент Jackbox для Android · Диагностика Android, Windows, macOS и Linux**
+**Игровой клиент Android · Графический лаунчер Windows/macOS · Диагностика и настройка серверов**
 
 <a href="https://github.com/Basil-AS/jackbox_client/releases"><img alt="Get it on GitHub" src="assets/badge_github.png" width="228" height="88"></a>
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FBasil-AS%2Fjackbox_client"><img alt="Get it on Obtainium" src="assets/badge_obtainium.png" width="228" height="88"></a>
 
 [![CI](https://github.com/Basil-AS/jackbox_client/actions/workflows/ci.yml/badge.svg)](https://github.com/Basil-AS/jackbox_client/actions)
-[![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_client?include_prereleases)](https://github.com/Basil-AS/jackbox_client/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Releases](https://img.shields.io/github/v/release/Basil-AS/jackbox_client)](https://github.com/Basil-AS/jackbox_client/releases)
+[![License: MIT / GPL-3.0](https://img.shields.io/badge/license-MIT%20%2F%20GPL--3.0-green.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)](#android)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows)](#windows-macos-и-linux-команды)
 [![macOS](https://img.shields.io/badge/macOS-supported-111111?logo=apple)](#windows-macos-и-linux-команды)
@@ -17,7 +17,7 @@
 
 </div>
 
-Независимый клиент для игры с телефона и проверки доступной связки игрового сервера Jackbox и контроллера. Проверяет сеть **с вашего устройства**, а не с удалённого мониторинга. Настольная версия отвечает за диагностику и настройки Steam.
+Независимый клиент для игры с телефона и проверки доступной связки игрового сервера Jackbox и контроллера. Проверяет сеть **с вашего устройства**, а не с удалённого мониторинга. Настольная версия добавляет каталог, графический запуск игр и диагностику с обратимыми настройками Steam.
 
 ## Скачать
 
@@ -34,7 +34,7 @@
 
 Распакуйте настольный архив и запустите `jackboxctl` (Windows: `jackboxctl.exe`) с параметром `test`, либо соответствующий скрипт быстрого запуска. Standalone-сборки не требуют установки Python, но используют системный curl 7.70+. Для исходников нужен Python 3.10+.
 
-Obtainium: добавьте этот репозиторий кнопкой выше. Стабильный APK использует постоянную подпись; старые сборки `preview` имели другой applicationId и не обновляются поверх стабильной версии. Настольные бинарники не нотарифицированы Apple и не подписаны Authenticode; проверяйте SHA-256 и используйте исходники при необходимости.
+Obtainium: добавьте этот репозиторий кнопкой выше. Стабильный APK использует постоянную подпись; старые сборки `preview` имели другой applicationId и не обновляются поверх стабильной версии. Настольные бинарники не нотарифицированы Apple и не подписаны Authenticode; проверяйте SHA-256 и GitHub Attestations (`gh attestation verify ASSET --repo Basil-AS/jackbox_client`).
 
 ## Возможности
 
@@ -78,7 +78,7 @@ Obtainium: добавьте этот репозиторий кнопкой вы�
 
 1. Выберите «На русском» или «Официальный», затем контроллер: What If?, Jackbox.RU, The Box, Translate Guardians или Jackbox Games.
 2. Если организатор сообщил backend, укажите его в поле сервера комнаты. Это лишь ограничение рекомендаций: **настройка сайта не меняется автоматически**.
-3. Нажмите «Играть»; введите код и ник на штатной странице сайта. Свой сервер указывается в меню контроллера, если сайт его поддерживает. Для What If? используйте «Пользовательский сервер».
+3. Введите код и ник в приложении и нажмите «Играть». При подтверждённой связке приложение проверит комнату и попытается один раз заполнить и отправить распознанную форму входа. На контроллере должен быть выбран тот же backend. Если форма не распознана, используйте штатный ручной вход и меню вставки. Свой сервер указывается в меню контроллера, если сайт его поддерживает; для What If? используйте «Пользовательский сервер».
 4. В игре меню позволяет открыть сайт во внешнем браузере, свернуть панель и при необходимости открыть контроллер заново. В браузере может потребоваться повторный вход. Выход и ручная перезагрузка требуют подтверждения.
 5. Если соединение пропало после появления страницы, приложение сохраняет WebView, не перезагружает сайт и не повторяет отправку хода. До первого отображения допускаются максимум два повтора временной ошибки; после сбоя процесса WebView необходим новый вход. При сбое можно вручную выбрать другой совместимый контроллер и использовать сохранённый код и ник. Только backend может восстановить прежний слот; приложение не обещает бесшовного переноса WebSocket или авторизации между доменами.
 

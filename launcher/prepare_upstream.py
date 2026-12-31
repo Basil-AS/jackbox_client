@@ -49,6 +49,12 @@ lines += ["};",
 prepend("pages/main_container.dart","import 'package:jackbox_patcher/jackbox_client/server_tools.dart';")
 replace("pages/main_container.dart",'TranslationsHelper().changeLocale(Locale("en"));','TranslationsHelper().changeLocale(const Locale("ru"));')
 replace("pages/main_container.dart","locale: const Locale('en'),","locale: const Locale('ru'),")
+replace("pages/main_container.dart",'        if (FlavorConfig.instance.name == "BETA")','''        if (!_loaded && !DeviceService.isWeb())
+          Positioned(top: 18, right: 18, child: FilledButton(
+            onPressed: () => showDialog(context: context, builder: (_) => const ServerTools()),
+            child: const Text('Серверы и контроллеры'),
+          )),
+        if (FlavorConfig.instance.name == "BETA")''')
 needle="              const SizedBox(height: 30),\n              !DeviceService.isWeb()"
 replace("pages/main_container.dart",needle,'''              const SizedBox(height: 10),
               if (!DeviceService.isWeb())
@@ -87,8 +93,26 @@ replace("services/launcher/launchers/native_pack_launcher.dart",'''    String pa
     }
     final host = await ServerBridge.launchHost;
     if (host != null) args.addAll(["-jbg.config", "serverUrl=$host"]);
-    await Process.start("${userPack.path!}/${userPack.pack.executable}",args,
-        workingDirectory:userPack.path,mode:ProcessStartMode.detached);''')
+    final directory = userPack.path!;
+    final executable = "$directory/${userPack.pack.executable}";
+    if (Platform.isMacOS) {
+      String? bundle;
+      if (directory.toLowerCase().endsWith('.app') && await Directory(directory).exists()) {
+        bundle = directory;
+      } else if (executable.toLowerCase().endsWith('.app') && await Directory(executable).exists()) {
+        bundle = executable;
+      } else {
+        final apps = await Directory(directory).list(followLinks:false)
+          .where((entry) => entry is Directory && entry.path.toLowerCase().endsWith('.app')).toList();
+        if (apps.length == 1) bundle = apps.single.path;
+      }
+      if (bundle != null) {
+        final result = await Process.run('/usr/bin/open', ['-a', bundle, '--args', ...args]);
+        if (result.exitCode != 0) throw StateError('Не удалось запустить приложение игры');
+        return;
+      }
+    }
+    await Process.start(executable,args,workingDirectory:directory,mode:ProcessStartMode.detached);''')
 # Run the derivative without upstream error telemetry or embedded audio playback.
 replace("main_release.dart","import 'package:sentry_flutter/sentry_flutter.dart';","")
 p=lib/"main_release.dart"; s=p.read_text(encoding="utf-8"); start=s.index("  await SentryFlutter.init(")
