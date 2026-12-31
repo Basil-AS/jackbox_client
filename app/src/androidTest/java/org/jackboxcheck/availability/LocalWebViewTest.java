@@ -40,6 +40,28 @@ public class LocalWebViewTest {
             inst.runOnMainSync(()->{WebView web=ref.get();if(web!=null){android.view.ViewGroup parent=(android.view.ViewGroup)web.getParent();if(parent!=null)parent.removeView(web);web.destroy();}activity.finish();});
         }
     }
+    @Test public void guardedJoinUsesOnlyOneRecognizedForm() throws Exception {
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        MainActivity activity=(MainActivity)inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        AtomicReference<WebView> ref=new AtomicReference<>();CountDownLatch loaded=new CountDownLatch(1);
+        try{
+            inst.runOnMainSync(()->{
+                WebView web=new WebView(activity);ref.set(web);activity.setContentView(web);web.getSettings().setJavaScriptEnabled(true);
+                web.setWebViewClient(new WebViewClient(){@Override public void onPageFinished(WebView v,String url){loaded.countDown();}});
+                web.loadDataWithBaseURL("https://jackbox.fun/","<!doctype html><meta charset=utf-8><form><input id='roomcode' maxlength='4'><input id='nickname'><button type='button' onclick='window.clicks=(window.clicks||0)+1'>Play</button></form>","text/html","UTF-8",null);
+            });
+            assertTrue(loaded.await(15,TimeUnit.SECONDS));
+            WebView web=ref.get();
+            String script=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("wi"),"ABCD","Sample",true);
+            assertEquals("\"submitted\"",evaluate(inst,web,script));
+            assertEquals("true",evaluate(inst,web,"window.clicks===1 && document.getElementById('roomcode').value==='ABCD' && document.getElementById('nickname').value==='Sample'"));
+            String foreign=org.jackboxcheck.availability.play.JoinForm.script(org.jackboxcheck.availability.core.ControllerPolicy.byId("ru"),"EFGH","Other",true);
+            assertEquals("\"unsupported\"",evaluate(inst,web,foreign));
+            assertEquals("true",evaluate(inst,web,"window.clicks===1"));
+        }finally{
+            inst.runOnMainSync(()->{WebView web=ref.get();if(web!=null){android.view.ViewGroup parent=(android.view.ViewGroup)web.getParent();if(parent!=null)parent.removeView(web);web.destroy();}activity.finish();});
+        }
+    }
     private String evaluate(android.app.Instrumentation inst,WebView web,String script) throws Exception {
         CountDownLatch done=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
         inst.runOnMainSync(()->web.evaluateJavascript(script,value->{result.set(value);done.countDown();}));

@@ -65,6 +65,14 @@ public final class CoreTest {
                 ControllerPolicy.byId("whatif")==null && ControllerPolicy.byId("klucva")==null,"diagnostic only endpoints rejected");
         Endpoint fun=endpoint("wi");
         check(ControllerPolicy.trusted(fun,"https://jackbox.fun/room?code=ABCD"),"trusted same host");
+        check("ABCD".equals(RoomInput.code(" abcd ")),"normalize supplied code");
+        for(String invalid:new String[]{"0000","ABCDE","A1CD","ßß","АБВГ","AB CD"})check(RoomInput.code(invalid)==null,"reject malformed code");
+        check(RoomInput.parse("ABCD",fun).controller.id.equals("wi"),"plain QR uses selected controller");
+        check(RoomInput.parse("https://jackbox.ru/?code=abcd",fun).controller.id.equals("ru"),"recognized QR host");
+        check(RoomInput.parse("https://jackbox.fun/ABCD",fun).code.equals("ABCD"),"recognized path code");
+        for(String invalid:new String[]{"https://example.invalid/?code=ABCD","https://jackbox.fun@evil.test/?code=ABCD","https://jackbox.fun/?code=ABCD&room=EFGH","https://jackbox.fun/?code=%41BCD","https://jackbox.fun/?room=0000"})
+            check(RoomInput.parse(invalid,fun)==null,"reject unsafe or ambiguous QR");
+
         check(ControllerPolicy.trusted(fun,"https://JACKBOX.FUN:443/"),"canonical HTTPS port");
         for(String bad:new String[]{"http://jackbox.fun/","https://jackbox.fun.evil.test/","https://evil.test@jackbox.fun/",
                 "https://jackbox.fun@evil.test/","https://jackbox.fun:444/","file:///tmp/test","content://example/test",
